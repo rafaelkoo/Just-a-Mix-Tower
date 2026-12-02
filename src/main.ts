@@ -1,0 +1,388 @@
+import './style.css';
+import { sfx } from './audio/sfx';
+import { RunSnapshot, TowerEngine } from './game/engine';
+import { loadSave, persistSave } from './save';
+import { CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
+import { InRunUpgrades, computeTowerStats, getMixDef, getUpgradeCost } from './sim/stats';
+import { ClassId, WorkshopLevels } from './sim/types';
+
+const app = document.querySelector<HTMLDivElement>('#app')!;
+const save = loadSave();
+sfx.setMuted(save.muted);
+
+app.innerHTML = `
+  <div class="layout">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">JUST A MIX TOWER</span>
+        <span class="class-badge" id="topClassBadge"></span>
+      </div>
+      <div class="top-stats">
+        <span class="pill" id="topWave">Wave 1</span>
+        <span class="pill" id="topCoins">🪙 0</span>
+        <button class="btn" id="btnSpeed">1x</button>
+        <button class="btn" id="btnMute"></button>
+        <button class="btn" id="btnMenu">Build / Mix</button>
+      </div>
+    </header>
+
+    <main class="arena-wrap">
+      <canvas id="arena"></canvas>
+      <div class="overlay" id="overlay">
+        <div class="modal" id="modal"></div>
+      </div>
+    </main>
+
+    <footer class="bottom-bar">
+      <div class="hud-row">
+        <div class="hp-wrap">
+          <div class="hp-fill" id="hpFill" style="width: 100%"></div>
+          <div class="hp-text" id="hpText">HP 175 / 175</div>
+        </div>
+        <span class="pill" id="hudCash">💵 $30</span>
+        <span class="pill" id="hudSig">Skill: Pure Mastery</span>
+      </div>
+      <div class="upgrade-grid" id="upgradeGrid"></div>
+    </footer>
+  </div>
+`;
+
+const canvas = document.getElementById('arena') as HTMLCanvasElement;
+const overlay = document.getElementById('overlay') as HTMLDivElement;
+const modal = document.getElementById('modal') as HTMLDivElement;
+const topClassBadge = document.getElementById('topClassBadge') as HTMLSpanElement;
+const topWave = document.getElementById('topWave') as HTMLSpanElement;
+const topCoins = document.getElementById('topCoins') as HTMLSpanElement;
+const btnSpeed = document.getElementById('btnSpeed') as HTMLButtonElement;
+const btnMute = document.getElementById('btnMute') as HTMLButtonElement;
+const btnMenu = document.getElementById('btnMenu') as HTMLButtonElement;
+const hpFill = document.getElementById('hpFill') as HTMLDivElement;
+const hpText = document.getElementById('hpText') as HTMLDivElement;
+const hudCash = document.getElementById('hudCash') as HTMLSpanElement;
+const hudSig = document.getElementById('hudSig') as HTMLSpanElement;
+const upgradeGrid = document.getElementById('upgradeGrid') as HTMLDivElement;
+
+let activeTab: 'mix' | 'workshop' = 'mix';
+let lastEndedSnap: RunSnapshot | null = null;
+
+const engine = new TowerEngine(canvas, save, (snap) => {
+  save.coins += snap.coinsEarned;
+  save.bestWave = Math.max(save.bestWave, snap.wave);
+  save.totalKills += snap.kills;
+  save.classXp[save.mainClass] = (save.classXp[save.mainClass] || 0) + snap.xpEarned;
+  if (save.secondClass) {
+    save.classXp[save.secondClass] = (save.classXp[save.secondClass] || 0) + Math.round(snap.xpEarned * 0.5);
+  }
+  if (save.thirdClass) {
+    save.classXp[save.thirdClass] = (save.classXp[save.thirdClass] || 0) + Math.round(snap.xpEarned * 0.5);
+  }
+  persistSave(save);
+  lastEndedSnap = snap;
+  renderModal();
+  overlay.classList.remove('hidden');
+});
+
+window.addEventListener('resize', () => engine.resize());
+
+const SPEEDS = [1, 2, 3];
+let speedIdx = 0;
+btnSpeed.addEventListener('click', () => {
+  speedIdx = (speedIdx + 1) % SPEEDS.length;
+  engine.speedMult = SPEEDS[speedIdx];
+  btnSpeed.textContent = `${engine.speedMult}x`;
+  sfx.playClick();
+});
+
+function refreshMuteBtn(): void {
+  btnMute.textContent = save.muted ? '🔇 Muted' : '🔊 SFX';
+}
+refreshMuteBtn();
+btnMute.addEventListener('click', () => {
+  save.muted = !save.muted;
+  sfx.setMuted(save.muted);
+  persistSave(save);
+  refreshMuteBtn();
+});
+
+btnMenu.addEventListener('click', () => {
+  sfx.playClick();
+  if (overlay.classList.contains('hidden')) {
+    renderModal();
+    overlay.classList.remove('hidden');
+  } else {
+    overlay.classList.add('hidden');
+  }
+});
+
+interface InRunDef {
+  key: keyof InRunUpgrades;
+  label: string;
+  baseCost: number;
+  growth: number;
+  fmt: (s: RunSnapshot) => string;
+}
+
+const IN_RUN_DEFS: InRunDef[] = [
+  { key: 'atk', label: 'ATK', baseCost: 12, growth: 1.26, fmt: (s) => `${Math.round(s.stats.atk)}` },
+  { key: 'atkSpeed', label: 'SPD', baseCost: 15, growth: 1.3, fmt: (s) => `${s.stats.atkSpeed.toFixed(2)}/s` },
+  { key: 'maxHp', label: 'MAX HP', baseCost: 12, growth: 1.25, fmt: (s) => `${s.maxHp}` },
+  { key: 'range', label: 'RANGE', baseCost: 14, growth: 1.28, fmt: (s) => `${Math.round(s.stats.rangePx)}` },
+  { key: 'cashMult', label: 'CASH x', baseCost: 20, growth: 1.35, fmt: (s) => `×${s.stats.cashMult.toFixed(2)}` },
+];
+
+function renderUpgradeButtons(snap: RunSnapshot): void {
+  if (upgradeGrid.children.length === 0) {
+    for (const def of IN_RUN_DEFS) {
+      const btn = document.createElement('button');
+      btn.className = 'upg-btn';
+      btn.dataset.key = def.key;
+      btn.innerHTML = `
+        <div class="upg-top"><span>${def.label}</span><span class="upg-lv">Lv 0</span></div>
+        <div class="upg-val">0</div>
+        <div class="upg-cost">$10</div>
+      `;
+      btn.addEventListener('click', () => {
+        const s = engine.getSnapshot();
+        const cost = getUpgradeCost(def.baseCost, s.inRun[def.key], def.growth);
+        engine.tryBuyInRun(def.key, cost);
+      });
+      upgradeGrid.appendChild(btn);
+    }
+  }
+
+  for (let i = 0; i < IN_RUN_DEFS.length; i++) {
+    const def = IN_RUN_DEFS[i];
+    const btn = upgradeGrid.children[i] as HTMLButtonElement;
+    const lv = snap.inRun[def.key];
+    const cost = getUpgradeCost(def.baseCost, lv, def.growth);
+    btn.querySelector('.upg-lv')!.textContent = `Lv ${lv}`;
+    btn.querySelector('.upg-val')!.textContent = def.fmt(snap);
+    btn.querySelector('.upg-cost')!.textContent = `$${cost}`;
+    btn.disabled = !snap.running || snap.ended || snap.cash < cost;
+  }
+}
+
+function renderModal(): void {
+  const preview = computeTowerStats(save, { atk: 0, atkSpeed: 0, maxHp: 0, range: 0, cashMult: 0 });
+  const mix = getMixDef(save.mainClass, save.secondClass);
+  const ess = save.thirdClass ? ESSENCES[save.thirdClass] : null;
+
+  const endBanner = lastEndedSnap
+    ? `<div class="mix-preview" style="border-color: var(--danger);">
+         <div>
+           <div style="font-weight:800; color: var(--danger);">TOWER DESTROYED — WAVE ${lastEndedSnap.wave}</div>
+           <div style="font-size:13px; color: var(--muted);">Kills: ${lastEndedSnap.kills} · Earned: +${lastEndedSnap.coinsEarned} 🪙 · +${lastEndedSnap.xpEarned} Class XP</div>
+         </div>
+         <div style="font-size:13px; font-weight:700;">Best Wave: ${save.bestWave}</div>
+       </div>`
+    : '';
+
+  const tabsHtml = `
+    <div class="modal-header">
+      <div class="tabs">
+        <button class="btn ${activeTab === 'mix' ? 'btn-primary' : ''}" id="tabMix">Class Mixer</button>
+        <button class="btn ${activeTab === 'workshop' ? 'btn-primary' : ''}" id="tabWorkshop">Workshop (🪙 ${save.coins})</button>
+      </div>
+      <button class="btn btn-accent" id="btnStartRun">${engine.getSnapshot().running ? 'Restart Run' : 'Start Run'}</button>
+    </div>
+  `;
+
+  if (activeTab === 'mix') {
+    const mainCards = CLASS_ORDER.map((id) => {
+      const c = CLASSES[id];
+      const lv = getClassLevelFromXp(save.classXp[id] || 0);
+      return `<button class="class-card ${save.mainClass === id ? 'active' : ''}" data-main="${id}">
+        <div class="name">${c.icon} ${c.name} <span style="color:var(--accent)">Lv.${lv}</span></div>
+        <div class="sub">${c.passiveSummary}</div>
+      </button>`;
+    }).join('');
+
+    const secondCards = [
+      `<button class="class-card ${save.secondClass === null ? 'active' : ''}" data-sub="none">
+        <div class="name">⭐ None (Pure Mastery)</div>
+        <div class="sub">+1.5% HP/ATK per Lv · Stronger Passives</div>
+      </button>`,
+      ...CLASS_ORDER.map((id) => {
+        const c = CLASSES[id];
+        const m = getMixDef(save.mainClass, id)!;
+        return `<button class="class-card ${save.secondClass === id ? 'active' : ''}" data-sub="${id}">
+          <div class="name">${c.icon} ${m.name}</div>
+          <div class="sub">Sig: ${m.signature.name} (${m.signature.cooldown}s)</div>
+        </button>`;
+      }),
+    ].join('');
+
+    const thirdCards = save.secondClass
+      ? [
+          `<button class="class-card ${save.thirdClass === null ? 'active' : ''}" data-third="none">
+            <div class="name">None</div>
+            <div class="sub">2-Class Awakened</div>
+          </button>`,
+          ...CLASS_ORDER.map((id) => {
+            const e = ESSENCES[id];
+            return `<button class="class-card ${save.thirdClass === id ? 'active' : ''}" data-third="${id}">
+              <div class="name">${CLASSES[id].icon} ${e.prefix}</div>
+              <div class="sub">${e.echo.desc}</div>
+            </button>`;
+          }),
+        ].join('')
+      : `<div style="font-size:12px; color:var(--muted);">Select a Second Class first to unlock Third-Class Essence (64 mixes).</div>`;
+
+    modal.innerHTML = `
+      ${tabsHtml}
+      ${endBanner}
+      <div class="mix-preview">
+        <div>
+          <div style="font-size:12px; color:var(--muted);">ACTIVE BUILD</div>
+          <div style="font-size:18px; font-weight:800; color:var(--accent);">${preview.titleName}</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">
+            ${mix ? `Signature: ${mix.signature.name} — ${mix.signature.desc}` : 'Pure Single-Class Mastery Active'}
+            ${ess ? ` · ${ess.echo.desc}` : ''}
+          </div>
+        </div>
+        <div style="font-size:12px; text-align:right; color:var(--primary); font-weight:700;">
+          HP ${preview.maxHp} · ATK ${Math.round(preview.atk)}<br/>
+          SPD ${preview.atkSpeed.toFixed(2)}/s · RNG ${Math.round(preview.rangePx)}
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">1. Main Class (Attack Shape & Rules)</div>
+        <div class="class-grid">${mainCards}</div>
+      </div>
+      <div>
+        <div class="section-label">2. Second Class (16 Awakened Mixes or Pure Mastery)</div>
+        <div class="class-grid">${secondCards}</div>
+      </div>
+      <div>
+        <div class="section-label">3. Third Class Essence (64 Ascended Mixes)</div>
+        <div class="class-grid">${thirdCards}</div>
+      </div>
+    `;
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-main]').forEach((b) =>
+      b.addEventListener('click', () => {
+        save.mainClass = b.dataset.main as ClassId;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-sub]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const val = b.dataset.sub!;
+        save.secondClass = val === 'none' ? null : (val as ClassId);
+        if (!save.secondClass) save.thirdClass = null;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-third]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const val = b.dataset.third!;
+        save.thirdClass = val === 'none' ? null : (val as ClassId);
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+  } else {
+    const wsItems: { key: keyof WorkshopLevels; label: string; desc: string; base: number }[] = [
+      { key: 'atk', label: 'Base ATK', desc: '+8% ATK per level', base: 10 },
+      { key: 'atkSpeed', label: 'Base Attack Speed', desc: '+6% Speed per level', base: 12 },
+      { key: 'maxHp', label: 'Base Max HP', desc: '+10% HP per level', base: 10 },
+      { key: 'range', label: 'Base Range', desc: '+10 Range per level', base: 14 },
+      { key: 'cashMult', label: 'Cash Bonus', desc: '+12% In-Run Cash', base: 16 },
+      { key: 'coinMult', label: 'Coin Bonus', desc: '+15% Workshop Coins', base: 20 },
+    ];
+
+    const cards = wsItems
+      .map((item) => {
+        const lv = save.workshop[item.key];
+        const cost = getUpgradeCost(item.base, lv, 1.32);
+        const can = save.coins >= cost;
+        return `<div class="class-card" style="display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+          <div>
+            <div class="name">${item.label} <span style="color:var(--primary)">Lv.${lv}</span></div>
+            <div class="sub">${item.desc}</div>
+          </div>
+          <button class="btn btn-accent" data-ws="${item.key}" data-cost="${cost}" ${can ? '' : 'disabled'}>Upgrade (🪙 ${cost})</button>
+        </div>`;
+      })
+      .join('');
+
+    modal.innerHTML = `
+      ${tabsHtml}
+      ${endBanner}
+      <div class="section-label">Permanent Workshop Upgrades (Persists Across Runs)</div>
+      <div class="class-grid">${cards}</div>
+    `;
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-ws]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const k = b.dataset.ws as keyof WorkshopLevels;
+        const cost = Number(b.dataset.cost);
+        if (save.coins >= cost) {
+          save.coins -= cost;
+          save.workshop[k]++;
+          persistSave(save);
+          engine.setSave(save);
+          sfx.playClick();
+          renderModal();
+        }
+      })
+    );
+  }
+
+  document.getElementById('tabMix')?.addEventListener('click', () => {
+    activeTab = 'mix';
+    sfx.playClick();
+    renderModal();
+  });
+  document.getElementById('tabWorkshop')?.addEventListener('click', () => {
+    activeTab = 'workshop';
+    sfx.playClick();
+    renderModal();
+  });
+  document.getElementById('btnStartRun')?.addEventListener('click', () => {
+    sfx.playClick();
+    lastEndedSnap = null;
+    overlay.classList.add('hidden');
+    engine.startRun();
+  });
+}
+
+renderModal();
+
+let lastTime = performance.now();
+function loop(now: number): void {
+  const dt = (now - lastTime) / 1000;
+  lastTime = now;
+
+  engine.tick(dt);
+  const snap = engine.getSnapshot();
+
+  topClassBadge.textContent = snap.stats.titleName;
+  topWave.textContent = `Wave ${snap.wave} (${snap.waveKills}/${snap.waveTarget})`;
+  topCoins.textContent = `🪙 ${save.coins}`;
+
+  const hpPct = snap.maxHp > 0 ? Math.max(0, Math.min(100, (snap.hp / snap.maxHp) * 100)) : 0;
+  hpFill.style.width = `${hpPct}%`;
+  hpText.textContent = `HP ${snap.hp} / ${snap.maxHp}${snap.shield > 0 ? ` (+${snap.shield} Shield)` : ''}`;
+  hudCash.textContent = `💵 $${snap.cash}`;
+  hudSig.textContent =
+    snap.sigMaxCooldown > 0
+      ? `${snap.sigName}: ${snap.sigCooldown > 0 ? snap.sigCooldown.toFixed(1) + 's' : 'READY'}`
+      : 'Pure Mastery';
+
+  renderUpgradeButtons(snap);
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);

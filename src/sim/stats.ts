@@ -1,0 +1,140 @@
+import { CLASSES, ESSENCES, MIXES, TRIPLE_SAME_NAMES, getClassLevelFromXp } from './classes';
+import { ClassId, ComputedTowerStats, SaveData, StatBonus, StatKey, StatMod, WorkshopLevels } from './types';
+
+export interface InRunUpgrades {
+  atk: number;
+  atkSpeed: number;
+  maxHp: number;
+  range: number;
+  cashMult: number;
+}
+
+interface Accumulator {
+  flat: number;
+  pct: number;
+  mult: number;
+}
+
+function makeAcc(base: number): Accumulator {
+  return { flat: base, pct: 0, mult: 1 };
+}
+
+function applyMod(acc: Accumulator, mod?: StatMod): void {
+  if (!mod) return;
+  if (mod.flat) acc.flat += mod.flat;
+  if (mod.pct) acc.pct += mod.pct;
+  if (mod.mult) acc.mult *= mod.mult;
+}
+
+function applyBonus(accs: Record<StatKey, Accumulator>, bonus?: StatBonus): void {
+  if (!bonus) return;
+  for (const k of Object.keys(bonus) as StatKey[]) {
+    applyMod(accs[k], bonus[k]);
+  }
+}
+
+function resolve(acc: Accumulator): number {
+  // Stat order: flat -> +% (summed) -> * (multiplied)
+  return acc.flat * (1 + acc.pct) * acc.mult;
+}
+
+export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): ComputedTowerStats {
+  const mainDef = CLASSES[save.mainClass];
+  const mainLvl = getClassLevelFromXp(save.classXp[save.mainClass] || 0);
+
+  const accs: Record<StatKey, Accumulator> = {
+    maxHp: makeAcc(mainDef.base.hp),
+    atk: makeAcc(mainDef.base.atk * mainDef.dmgMult),
+    def: makeAcc(mainDef.base.def),
+    atkSpeed: makeAcc(1 / mainDef.base.attackInterval),
+    range: makeAcc(mainDef.base.range),
+    crit: makeAcc(mainDef.base.crit),
+    critDmg: makeAcc(mainDef.base.critDmg),
+    area: makeAcc(1),
+    summon: makeAcc(save.mainClass === 'necro' ? 3 : 0),
+    cashMult: makeAcc(1),
+  };
+
+  // Workshop permanent upgrades
+  const ws: WorkshopLevels = save.workshop;
+  applyMod(accs.atk, { pct: ws.atk * 0.08 });
+  applyMod(accs.atkSpeed, { pct: ws.atkSpeed * 0.06 });
+  applyMod(accs.maxHp, { pct: ws.maxHp * 0.1 });
+  applyMod(accs.range, { flat: ws.range * 10 });
+  applyMod(accs.cashMult, { pct: ws.cashMult * 0.12 });
+
+  // In-run Cash upgrades
+  applyMod(accs.atk, { pct: inRun.atk * 0.14 });
+  applyMod(accs.atkSpeed, { pct: inRun.atkSpeed * 0.08 });
+  applyMod(accs.maxHp, { pct: inRun.maxHp * 0.15 });
+  applyMod(accs.range, { flat: inRun.range * 12 });
+  applyMod(accs.cashMult, { pct: inRun.cashMult * 0.15 });
+
+  let titleName = mainDef.name;
+  let undeadPower = 1.0;
+
+  if (!save.secondClass) {
+    // Single-class Mastery (專精): +1.5% HP & ATK per level + Lv10/25/50 milestones
+    const masteryPct = Math.min(50, mainLvl) * 0.015;
+    applyMod(accs.maxHp, { pct: masteryPct });
+    applyMod(accs.atk, { pct: masteryPct });
+
+    if (mainLvl >= 5) {
+      if (save.mainClass === 'warrior') applyMod(accs.def, { pct: 0.3 });
+      if (save.mainClass === 'archer') {
+        applyMod(accs.range, { pct: 0.3 });
+        applyMod(accs.critDmg, { flat: 0.3 });
+      }
+      if (save.mainClass === 'mage') applyMod(accs.area, { pct: 0.25 });
+      if (save.mainClass === 'necro') applyMod(accs.summon, { flat: 3 });
+    }
+    if (mainLvl >= 25 && save.mainClass === 'necro') {
+      undeadPower *= 1.15;
+    }
+    titleName = `Pure ${mainDef.name}`;
+  } else {
+    const mix = MIXES[`${save.mainClass}_${save.secondClass}`];
+    if (mix) {
+      applyBonus(accs, mix.bonus);
+      titleName = mix.name;
+    }
+
+    if (save.thirdClass) {
+      const ess = ESSENCES[save.thirdClass];
+      applyBonus(accs, ess.bonus);
+      if (save.mainClass === save.secondClass && save.secondClass === save.thirdClass) {
+        titleName = TRIPLE_SAME_NAMES[save.mainClass];
+        applyMod(accs.atk, { mult: 1.12 });
+      } else {
+        titleName = `${ess.prefix} ${titleName}`;
+      }
+    }
+  }
+
+  return {
+    maxHp: Math.round(resolve(accs.maxHp)),
+    atk: resolve(accs.atk),
+    def: resolve(accs.def),
+    atkSpeed: Math.min(12, resolve(accs.atkSpeed)),
+    rangePx: Math.min(460, resolve(accs.range)),
+    crit: Math.min(0.85, resolve(accs.crit)),
+    critDmg: resolve(accs.critDmg),
+    areaMult: resolve(accs.area),
+    undeadCap: Math.round(resolve(accs.summon)),
+    undeadPower,
+    cashMult: resolve(accs.cashMult),
+    hitCap: mainDef.hitCap,
+    bossGuard: mainDef.bossGuard,
+    evasion: save.mainClass === 'archer' ? 0.25 : 0,
+    titleName,
+  };
+}
+
+export function getUpgradeCost(baseCost: number, level: number, growth = 1.28): number {
+  return Math.round(baseCost * Math.pow(growth, level));
+}
+
+export function getMixDef(main: ClassId, sub: ClassId | null) {
+  if (!sub) return null;
+  return MIXES[`${main}_${sub}`] ?? null;
+}
