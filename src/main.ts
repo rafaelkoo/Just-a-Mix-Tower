@@ -2,9 +2,10 @@ import './style.css';
 import { sfx } from './audio/sfx';
 import { RunSnapshot, TowerEngine } from './game/engine';
 import { loadSave, persistSave } from './save';
-import { CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
+import { BASIC_ATTACKS, CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
+import { RARITY_COLORS, formatGearBonus, getSalvageCoins, rollGear } from './sim/gear';
 import { InRunUpgrades, computeTowerStats, getMixDef, getUpgradeCost } from './sim/stats';
-import { ClassId, WorkshopLevels } from './sim/types';
+import { BasicAttackId, ClassId, GearItem, WorkshopLevels } from './sim/types';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const save = loadSave();
@@ -62,25 +63,34 @@ const hudCash = document.getElementById('hudCash') as HTMLSpanElement;
 const hudSig = document.getElementById('hudSig') as HTMLSpanElement;
 const upgradeGrid = document.getElementById('upgradeGrid') as HTMLDivElement;
 
-let activeTab: 'mix' | 'workshop' = 'mix';
+let activeTab: 'mix' | 'gear' | 'workshop' = 'mix';
 let lastEndedSnap: RunSnapshot | null = null;
 
-const engine = new TowerEngine(canvas, save, (snap) => {
-  save.coins += snap.coinsEarned;
-  save.bestWave = Math.max(save.bestWave, snap.wave);
-  save.totalKills += snap.kills;
-  save.classXp[save.mainClass] = (save.classXp[save.mainClass] || 0) + snap.xpEarned;
-  if (save.secondClass) {
-    save.classXp[save.secondClass] = (save.classXp[save.secondClass] || 0) + Math.round(snap.xpEarned * 0.5);
+const engine = new TowerEngine(
+  canvas,
+  save,
+  (snap) => {
+    save.coins += snap.coinsEarned;
+    save.bestWave = Math.max(save.bestWave, snap.wave);
+    save.totalKills += snap.kills;
+    save.classXp[save.mainClass] = (save.classXp[save.mainClass] || 0) + snap.xpEarned;
+    if (save.secondClass) {
+      save.classXp[save.secondClass] = (save.classXp[save.secondClass] || 0) + Math.round(snap.xpEarned * 0.5);
+    }
+    if (save.thirdClass) {
+      save.classXp[save.thirdClass] = (save.classXp[save.thirdClass] || 0) + Math.round(snap.xpEarned * 0.5);
+    }
+    persistSave(save);
+    lastEndedSnap = snap;
+    renderModal();
+    overlay.classList.remove('hidden');
+  },
+  (item: GearItem) => {
+    save.inventory.unshift(item);
+    if (save.inventory.length > 30) save.inventory.pop();
+    persistSave(save);
   }
-  if (save.thirdClass) {
-    save.classXp[save.thirdClass] = (save.classXp[save.thirdClass] || 0) + Math.round(snap.xpEarned * 0.5);
-  }
-  persistSave(save);
-  lastEndedSnap = snap;
-  renderModal();
-  overlay.classList.remove('hidden');
-});
+);
 
 window.addEventListener('resize', () => engine.resize());
 
@@ -181,6 +191,7 @@ function renderModal(): void {
     <div class="modal-header">
       <div class="tabs">
         <button class="btn ${activeTab === 'mix' ? 'btn-primary' : ''}" id="tabMix">Class Mixer</button>
+        <button class="btn ${activeTab === 'gear' ? 'btn-primary' : ''}" id="tabGear">Gear (${save.inventory.length})</button>
         <button class="btn ${activeTab === 'workshop' ? 'btn-primary' : ''}" id="tabWorkshop">Workshop (🪙 ${save.coins})</button>
       </div>
       <button class="btn btn-accent" id="btnStartRun">${engine.getSnapshot().running ? 'Restart Run' : 'Start Run'}</button>
@@ -196,6 +207,16 @@ function renderModal(): void {
         <div class="sub">${c.passiveSummary}</div>
       </button>`;
     }).join('');
+
+    const curBasic = save.basicAttacks?.[save.mainClass] ?? BASIC_ATTACKS[save.mainClass][0].id;
+    const basicCards = BASIC_ATTACKS[save.mainClass]
+      .map(
+        (b) => `<button class="class-card ${curBasic === b.id ? 'active' : ''}" data-basic="${b.id}">
+          <div class="name">${b.name}</div>
+          <div class="sub">${b.desc}</div>
+        </button>`
+      )
+      .join('');
 
     const secondCards = [
       `<button class="class-card ${save.secondClass === null ? 'active' : ''}" data-sub="none">
@@ -251,6 +272,10 @@ function renderModal(): void {
         <div class="class-grid">${mainCards}</div>
       </div>
       <div>
+        <div class="section-label">1b. Basic Attack Style (Free Swap)</div>
+        <div class="class-grid">${basicCards}</div>
+      </div>
+      <div>
         <div class="section-label">2. Second Class (16 Awakened Mixes or Pure Mastery)</div>
         <div class="class-grid">${secondCards}</div>
       </div>
@@ -263,6 +288,16 @@ function renderModal(): void {
     modal.querySelectorAll<HTMLButtonElement>('[data-main]').forEach((b) =>
       b.addEventListener('click', () => {
         save.mainClass = b.dataset.main as ClassId;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-basic]').forEach((b) =>
+      b.addEventListener('click', () => {
+        save.basicAttacks[save.mainClass] = b.dataset.basic as BasicAttackId;
         persistSave(save);
         engine.setSave(save);
         sfx.playClick();
@@ -286,6 +321,114 @@ function renderModal(): void {
       b.addEventListener('click', () => {
         const val = b.dataset.third!;
         save.thirdClass = val === 'none' ? null : (val as ClassId);
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+  } else if (activeTab === 'gear') {
+    const eqW = save.equipped.weapon ? save.inventory.find((g) => g.id === save.equipped.weapon) : null;
+    const eqR = save.equipped.relic ? save.inventory.find((g) => g.id === save.equipped.relic) : null;
+
+    const forgeCost = 25;
+    const invHtml =
+      save.inventory.length === 0
+        ? `<div style="font-size:12px; color:var(--muted);">No gear yet. Defeat a Boss (every 5 waves) or Forge gear with Coins!</div>`
+        : save.inventory
+            .map((item) => {
+              const isEq = save.equipped[item.slot] === item.id;
+              const col = RARITY_COLORS[item.rarity];
+              return `<div class="class-card ${isEq ? 'active' : ''}" style="display:flex; flex-direction:column; justify-content:space-between; gap:6px; border-color:${isEq ? 'var(--accent)' : col};">
+                <div>
+                  <div class="name" style="color:${col};">${item.name}</div>
+                  <div class="sub">${item.slot.toUpperCase()} · ${item.rarity.toUpperCase()} Lv.${item.level}</div>
+                  <div class="sub" style="color:var(--text); margin-top:4px;">${formatGearBonus(item)}</div>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-primary" data-eq="${item.id}" style="flex:1;">${isEq ? 'Equipped' : 'Equip'}</button>
+                  <button class="btn" data-salv="${item.id}">+${getSalvageCoins(item)} 🪙</button>
+                </div>
+              </div>`;
+            })
+            .join('');
+
+    modal.innerHTML = `
+      ${tabsHtml}
+      ${endBanner}
+      <div class="mix-preview">
+        <div>
+          <div style="font-size:12px; color:var(--muted);">EQUIPPED LOADOUT</div>
+          <div style="font-size:13px; margin-top:4px;">
+            <strong>Weapon:</strong> ${eqW ? `<span style="color:${RARITY_COLORS[eqW.rarity]}">${eqW.name}</span> (${formatGearBonus(eqW)})` : 'None'}<br/>
+            <strong>Relic:</strong> ${eqR ? `<span style="color:${RARITY_COLORS[eqR.rarity]}">${eqR.name}</span> (${formatGearBonus(eqR)})` : 'None'}
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-accent" id="btnForgeW" ${save.coins < forgeCost ? 'disabled' : ''}>Forge Weapon (🪙 ${forgeCost})</button>
+          <button class="btn btn-accent" id="btnForgeR" ${save.coins < forgeCost ? 'disabled' : ''}>Forge Relic (🪙 ${forgeCost})</button>
+          <button class="btn" id="btnSalvageAll">Salvage Extras</button>
+        </div>
+      </div>
+      <div class="section-label">Inventory (Bosses every 5 waves drop Gear)</div>
+      <div class="class-grid">${invHtml}</div>
+    `;
+
+    document.getElementById('btnForgeW')?.addEventListener('click', () => {
+      if (save.coins < forgeCost) return;
+      save.coins -= forgeCost;
+      save.inventory.unshift(rollGear(save.bestWave, 'weapon'));
+      persistSave(save);
+      sfx.playClick();
+      renderModal();
+    });
+
+    document.getElementById('btnForgeR')?.addEventListener('click', () => {
+      if (save.coins < forgeCost) return;
+      save.coins -= forgeCost;
+      save.inventory.unshift(rollGear(save.bestWave, 'relic'));
+      persistSave(save);
+      sfx.playClick();
+      renderModal();
+    });
+
+    document.getElementById('btnSalvageAll')?.addEventListener('click', () => {
+      const kept: GearItem[] = [];
+      let gained = 0;
+      for (const item of save.inventory) {
+        if (save.equipped.weapon === item.id || save.equipped.relic === item.id) {
+          kept.push(item);
+        } else {
+          gained += getSalvageCoins(item);
+        }
+      }
+      save.inventory = kept;
+      save.coins += gained;
+      persistSave(save);
+      sfx.playClick();
+      renderModal();
+    });
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-eq]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const item = save.inventory.find((g) => g.id === b.dataset.eq);
+        if (!item) return;
+        save.equipped[item.slot] = save.equipped[item.slot] === item.id ? null : item.id;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-salv]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const idx = save.inventory.findIndex((g) => g.id === b.dataset.salv);
+        if (idx < 0) return;
+        const item = save.inventory[idx];
+        if (save.equipped[item.slot] === item.id) save.equipped[item.slot] = null;
+        save.coins += getSalvageCoins(item);
+        save.inventory.splice(idx, 1);
         persistSave(save);
         engine.setSave(save);
         sfx.playClick();
@@ -342,6 +485,11 @@ function renderModal(): void {
 
   document.getElementById('tabMix')?.addEventListener('click', () => {
     activeTab = 'mix';
+    sfx.playClick();
+    renderModal();
+  });
+  document.getElementById('tabGear')?.addEventListener('click', () => {
+    activeTab = 'gear';
     sfx.playClick();
     renderModal();
   });

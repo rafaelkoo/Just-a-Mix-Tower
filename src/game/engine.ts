@@ -1,7 +1,8 @@
 import { sfx } from '../audio/sfx';
 import { CLASSES, ESSENCES } from '../sim/classes';
+import { rollGear } from '../sim/gear';
 import { InRunUpgrades, computeTowerStats, getMixDef } from '../sim/stats';
-import { ComputedTowerStats, SaveData } from '../sim/types';
+import { ComputedTowerStats, GearItem, SaveData } from '../sim/types';
 
 export type EnemyKind = 'basic' | 'fast' | 'boss';
 
@@ -18,11 +19,14 @@ interface Enemy {
   color: string;
   hitFlash: number;
   slowTimer: number;
+  stunTimer: number;
+  cursed: boolean;
   vulnMult: number;
   cashValue: number;
 }
 
 interface Projectile {
+  kind: 'arrow' | 'fireball' | 'shadow' | 'skel_bolt';
   x: number;
   y: number;
   vx: number;
@@ -33,16 +37,35 @@ interface Projectile {
   radius: number;
   splashRadius: number;
   pierce: number;
+  curse?: boolean;
   hitIds: Set<number>;
   life: number;
 }
 
 interface Skeleton {
-  angle: number;
-  dist: number;
-  hp: number;
+  x: number;
+  y: number;
+  ranged: boolean;
+  patrolAngle: number;
   atkTimer: number;
   life: number;
+}
+
+interface SlashArc {
+  angle: number;
+  spread: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface BeamEffect {
+  points: { x: number; y: number }[];
+  color: string;
+  width: number;
+  life: number;
+  maxLife: number;
 }
 
 interface Particle {
@@ -66,6 +89,8 @@ interface FloatingText {
 }
 
 interface RingWave {
+  x: number;
+  y: number;
   radius: number;
   maxRadius: number;
   color: string;
@@ -125,6 +150,8 @@ export class TowerEngine {
   private enemies: Enemy[] = [];
   private projectiles: Projectile[] = [];
   private skeletons: Skeleton[] = [];
+  private slashes: SlashArc[] = [];
+  private beams: BeamEffect[] = [];
   private particles: Particle[] = [];
   private texts: FloatingText[] = [];
   private rings: RingWave[] = [];
@@ -133,14 +160,21 @@ export class TowerEngine {
   public stats: ComputedTowerStats;
 
   private onRunEndCallback?: (snap: RunSnapshot) => void;
+  private onGearDropCallback?: (item: GearItem) => void;
 
-  constructor(canvas: HTMLCanvasElement, save: SaveData, onRunEnd?: (snap: RunSnapshot) => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    save: SaveData,
+    onRunEnd?: (snap: RunSnapshot) => void,
+    onGearDrop?: (item: GearItem) => void
+  ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable');
     this.ctx = ctx;
     this.save = save;
     this.onRunEndCallback = onRunEnd;
+    this.onGearDropCallback = onGearDrop;
     this.stats = computeTowerStats(save, this.inRun);
     this.hp = this.stats.maxHp;
     this.resize();
@@ -180,6 +214,8 @@ export class TowerEngine {
     this.enemies = [];
     this.projectiles = [];
     this.skeletons = [];
+    this.slashes = [];
+    this.beams = [];
     this.particles = [];
     this.texts = [];
     this.rings = [];
@@ -315,6 +351,8 @@ export class TowerEngine {
       color,
       hitFlash: 0,
       slowTimer: 0,
+      stunTimer: 0,
+      cursed: false,
       vulnMult: 1,
       cashValue,
     });
@@ -330,61 +368,196 @@ export class TowerEngine {
     this.attackTimer = 1 / this.stats.atkSpeed;
     this.castCount++;
     const mainDef = CLASSES[this.save.mainClass];
+    const basic = this.stats.basicAttack;
     sfx.playShoot(mainDef.attack);
 
-    if (mainDef.attack === 'arc') {
-      // Warrior: 360° sword wave hitting all enemies in range (primary 100%, cleave 55%) + light knockback
-      this.rings.push({
-        radius: 24,
-        maxRadius: this.stats.rangePx,
-        color: mainDef.color,
-        life: 0.22,
-        maxLife: 0.22,
-      });
+    const aimAngle = Math.atan2(target.y, target.x);
 
-      const inRange = this.enemies
-        .filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius)
-        .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
-      for (let i = 0; i < inRange.length; i++) {
-        const e = inRange[i];
-        const cleaveMult = i === 0 ? 1.0 : 0.55;
-        const { dmg, isCrit } = this.rollDamage(cleaveMult, e.kind === 'boss');
-        this.damageEnemy(e, dmg, isCrit);
-        const dist = Math.max(1, Math.hypot(e.x, e.y));
-        e.x += (e.x / dist) * 5;
-        e.y += (e.y / dist) * 5;
+    // 1. WARRIOR ATTACKS (Directional arcs, piercing thrust, stunning bash)
+    if (mainDef.attack === 'arc') {
+      if (basic === 'thrust') {
+        const endX = Math.cos(aimAngle) * this.stats.rangePx;
+        const endY = Math.sin(aimAngle) * this.stats.rangePx;
+        this.beams.push({ points: [{ x: 0, y: 0 }, { x: endX, y: endY }], color: mainDef.color, width: 7, life: 0.16, maxLife: 0.16 });
+        for (const e of this.enemies) {
+          const dist = Math.hypot(e.x, e.y);
+          if (dist > this.stats.rangePx + e.radius) continue;
+          const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(e.y, e.x) - aimAngle), Math.cos(Math.atan2(e.y, e.x) - aimAngle)));
+          if (diff <= 0.35) {
+            const { dmg, isCrit } = this.rollDamage(1.0, e.kind === 'boss');
+            this.damageEnemy(e, dmg, isCrit);
+          }
+        }
+      } else if (basic === 'bash') {
+        this.rings.push({ x: 0, y: 0, radius: 22, maxRadius: this.stats.rangePx, color: '#fbbf24', life: 0.24, maxLife: 0.24 });
+        const inRange = this.enemies.filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius);
+        for (const e of inRange) {
+          const { dmg, isCrit } = this.rollDamage(0.85, e.kind === 'boss');
+          this.damageEnemy(e, dmg, isCrit);
+          e.stunTimer = Math.max(e.stunTimer, 0.7);
+          const dist = Math.max(1, Math.hypot(e.x, e.y));
+          e.x += (e.x / dist) * 10;
+          e.y += (e.y / dist) * 10;
+        }
+      } else {
+        // Slash / Flurry: directional 150° crescent arc!
+        const spread = (150 * Math.PI) / 180;
+        this.slashes.push({ angle: aimAngle, spread, radius: this.stats.rangePx, color: mainDef.color, life: 0.18, maxLife: 0.18 });
+        const inArc = this.enemies
+          .filter((e) => {
+            if (Math.hypot(e.x, e.y) > this.stats.rangePx + e.radius) return false;
+            const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(e.y, e.x) - aimAngle), Math.cos(Math.atan2(e.y, e.x) - aimAngle)));
+            return diff <= spread * 0.55;
+          })
+          .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+        for (let i = 0; i < inArc.length; i++) {
+          const e = inArc[i];
+          const { dmg, isCrit } = this.rollDamage(i === 0 ? 1.0 : 0.65, e.kind === 'boss');
+          this.damageEnemy(e, dmg, isCrit);
+          const dist = Math.max(1, Math.hypot(e.x, e.y));
+          e.x += (e.x / dist) * 6;
+          e.y += (e.y / dist) * 6;
+        }
       }
-    } else {
-      const dx = target.x;
-      const dy = target.y;
-      const dist = Math.max(1, Math.hypot(dx, dy));
-      const speed = mainDef.attack === 'arrow' ? 680 : 480;
-      const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
+      return;
+    }
+
+    // 2. ARCHER ATTACKS (Streaking arrows, power rail, 3-arrow split fan)
+    if (mainDef.attack === 'arrow') {
+      const pierce = basic === 'power_shot' ? 4 : 2;
+      const angles = basic === 'split_arrow' ? [aimAngle - 0.24, aimAngle, aimAngle + 0.24] : [aimAngle];
+      for (let i = 0; i < angles.length; i++) {
+        const a = angles[i];
+        const mult = basic === 'split_arrow' && i !== 1 ? 0.55 : 1.0;
+        const { dmg, isCrit } = this.rollDamage(mult, target.kind === 'boss');
+        const speed = basic === 'power_shot' ? 880 : 700;
+        this.projectiles.push({
+          kind: 'arrow',
+          x: Math.cos(a) * 20,
+          y: Math.sin(a) * 20,
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed,
+          damage: dmg,
+          crit: isCrit,
+          color: basic === 'power_shot' ? '#ffd166' : mainDef.color,
+          radius: basic === 'power_shot' ? 6 : 4,
+          splashRadius: 0,
+          pierce,
+          hitIds: new Set<number>(),
+          life: 1.4,
+        });
+      }
+      return;
+    }
+
+    // 3. MAGE ATTACKS (Fireball splash, Chain Lightning arc, Split Spell)
+    if (mainDef.attack === 'fireball') {
+      if (basic === 'chain_lightning') {
+        const pts: { x: number; y: number }[] = [{ x: 0, y: 0 }];
+        const hit = new Set<number>();
+        let cur: Enemy | null = target;
+        for (let jump = 0; jump < 4 && cur; jump++) {
+          hit.add(cur.id);
+          pts.push({ x: cur.x, y: cur.y });
+          const { dmg, isCrit } = this.rollDamage(jump === 0 ? 1.0 : 0.78, cur.kind === 'boss');
+          this.damageEnemy(cur, dmg, isCrit);
+          let next: Enemy | null = null;
+          let bestD = 160 * this.stats.areaMult;
+          for (const cand of this.enemies) {
+            if (hit.has(cand.id)) continue;
+            const d = Math.hypot(cand.x - cur.x, cand.y - cur.y);
+            if (d < bestD) { bestD = d; next = cand; }
+          }
+          cur = next;
+        }
+        this.beams.push({ points: pts, color: '#38bdf8', width: 3.5, life: 0.16, maxLife: 0.16 });
+        if (this.castCount % 2 === 0) {
+          this.shield = Math.min(this.stats.maxHp * 0.15, this.shield + this.stats.maxHp * 0.03);
+        }
+        return;
+      }
+
+      if (basic === 'split_spell') {
+        const sorted = [...this.enemies]
+          .filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius)
+          .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+          .slice(0, 3);
+        for (const t of sorted) {
+          const a = Math.atan2(t.y, t.x);
+          const { dmg, isCrit } = this.rollDamage(1.0, t.kind === 'boss');
+          this.projectiles.push({
+            kind: 'fireball',
+            x: Math.cos(a) * 18,
+            y: Math.sin(a) * 18,
+            vx: Math.cos(a) * 520,
+            vy: Math.sin(a) * 520,
+            damage: dmg,
+            crit: isCrit,
+            color: '#60a5fa',
+            radius: 6,
+            splashRadius: 36 * this.stats.areaMult,
+            pierce: 0,
+            hitIds: new Set<number>(),
+            life: 1.4,
+          });
+        }
+        return;
+      }
 
       let color = mainDef.color;
-      let splash = mainDef.attack === 'fireball' ? 68 * this.stats.areaMult : 0;
-
-      // Mage Elemental Sync every 2nd cast
-      if (this.save.mainClass === 'mage' && this.castCount % 2 === 0) {
+      let splash = 68 * this.stats.areaMult;
+      if (this.castCount % 2 === 0) {
         color = '#fbbf24';
         splash *= 1.35;
         this.shield = Math.min(this.stats.maxHp * 0.15, this.shield + this.stats.maxHp * 0.03);
       }
-
+      const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
       this.projectiles.push({
-        x: (dx / dist) * 20,
-        y: (dy / dist) * 20,
-        vx: (dx / dist) * speed,
-        vy: (dy / dist) * speed,
+        kind: 'fireball',
+        x: Math.cos(aimAngle) * 20,
+        y: Math.sin(aimAngle) * 20,
+        vx: Math.cos(aimAngle) * 480,
+        vy: Math.sin(aimAngle) * 480,
         damage: dmg,
         crit: isCrit,
         color,
-        radius: mainDef.attack === 'fireball' ? 7 : 4.5,
+        radius: basic === 'charged' ? 10 : 7,
         splashRadius: splash,
-        pierce: mainDef.attack === 'arrow' ? 1 : 0,
+        pierce: 0,
         hitIds: new Set<number>(),
         life: 1.4,
       });
+      return;
+    }
+
+    // 4. NECROMANCER ATTACKS (Soul Drain beam, Cursed Bolt, Summoner Mode, Shadow Bolt)
+    if (basic === 'soul_drain') {
+      this.beams.push({ points: [{ x: 0, y: 0 }, { x: target.x, y: target.y }], color: '#c084fc', width: 4, life: 0.15, maxLife: 0.15 });
+      const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
+      this.damageEnemy(target, dmg, isCrit);
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.005);
+    } else {
+      const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
+      this.projectiles.push({
+        kind: 'shadow',
+        x: Math.cos(aimAngle) * 20,
+        y: Math.sin(aimAngle) * 20,
+        vx: Math.cos(aimAngle) * 510,
+        vy: Math.sin(aimAngle) * 510,
+        damage: dmg,
+        crit: isCrit,
+        color: basic === 'cursed_bolt' ? '#e879f9' : mainDef.color,
+        radius: 6,
+        splashRadius: basic === 'shadow_bolt' ? 36 * this.stats.areaMult : 0,
+        pierce: 0,
+        curse: basic === 'cursed_bolt',
+        hitIds: new Set<number>(),
+        life: 1.4,
+      });
+
+      if (basic === 'raise_skeleton' && this.skeletons.length < this.stats.undeadCap + 2) {
+        this.spawnSkeleton(aimAngle + (Math.random() - 0.5) * 0.8);
+      }
     }
   }
 
@@ -399,14 +572,7 @@ export class TowerEngine {
     sfx.playSignature();
 
     const sigColor = CLASSES[mix.sub].color;
-    this.rings.push({
-      radius: 18,
-      maxRadius: this.stats.rangePx * 1.1,
-      color: sigColor,
-      life: 0.4,
-      maxLife: 0.4,
-    });
-
+    this.rings.push({ x: 0, y: 0, radius: 18, maxRadius: this.stats.rangePx * 1.1, color: sigColor, life: 0.4, maxLife: 0.4 });
     this.spawnFloatingText(0, -42, `${mix.signature.name.toUpperCase()}!`, sigColor);
 
     if (mix.signature.id === 'holy_light') {
@@ -415,19 +581,18 @@ export class TowerEngine {
 
     if (mix.signature.id === 'bone_army' || mix.signature.id === 'raise_legion') {
       const count = mix.signature.id === 'raise_legion' ? 5 : 4;
-      for (let i = 0; i < count; i++) {
-        this.spawnSkeleton((Math.PI * 2 * i) / count);
-      }
+      for (let i = 0; i < count; i++) this.spawnSkeleton((Math.PI * 2 * i) / count);
     } else if (mix.signature.id === 'snipe' || mix.signature.id === 'bone_spear') {
       const target = this.findNearestEnemy(this.stats.rangePx * 1.5);
       if (target) {
         const { dmg } = this.rollDamage(mix.signature.power, target.kind === 'boss', true);
         const dist = Math.max(1, Math.hypot(target.x, target.y));
         this.projectiles.push({
+          kind: 'arrow',
           x: 0,
           y: 0,
-          vx: (target.x / dist) * 860,
-          vy: (target.y / dist) * 860,
+          vx: (target.x / dist) * 900,
+          vy: (target.y / dist) * 900,
           damage: dmg,
           crit: true,
           color: sigColor,
@@ -439,22 +604,17 @@ export class TowerEngine {
         });
       }
     } else {
-      // AoE / multi-target signature burst
       const sorted = [...this.enemies].sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
-      const targets = sorted.slice(0, 6);
-      for (const t of targets) {
+      for (const t of sorted.slice(0, 6)) {
         const { dmg, isCrit } = this.rollDamage(mix.signature.power, t.kind === 'boss');
         this.damageEnemy(t, dmg, isCrit);
         if (mix.signature.id === 'enchanted_field' || mix.signature.id === 'death_nova' || mix.signature.id === 'soul_storm') {
           t.slowTimer = 3.0;
         }
-        if (mix.signature.id === 'mark_prey') {
-          t.vulnMult = 1.5;
-        }
+        if (mix.signature.id === 'mark_prey') t.vulnMult = 1.5;
       }
     }
 
-    // Third-class Echo fires right after Signature!
     if (this.save.thirdClass) {
       const ess = ESSENCES[this.save.thirdClass];
       this.spawnFloatingText(0, -64, `Echo: ${ess.echo.name}`, ess.color);
@@ -462,8 +622,7 @@ export class TowerEngine {
         this.spawnSkeleton(Math.random() * Math.PI * 2);
         this.spawnSkeleton(Math.random() * Math.PI * 2);
       } else {
-        const targets = [...this.enemies].slice(0, 4);
-        for (const t of targets) {
+        for (const t of [...this.enemies].slice(0, 4)) {
           const { dmg, isCrit } = this.rollDamage(ess.echo.power, t.kind === 'boss');
           this.damageEnemy(t, dmg, isCrit);
         }
@@ -471,21 +630,21 @@ export class TowerEngine {
     }
   }
 
-  private spawnSkeleton(angle: number): void {
+  private spawnSkeleton(angle: number, spawnX?: number, spawnY?: number): void {
     if (this.skeletons.length >= Math.max(2, this.stats.undeadCap + 4)) return;
     this.skeletons.push({
-      angle,
-      dist: 65 + Math.random() * 45,
-      hp: 40,
-      atkTimer: 0.2,
-      life: 14,
+      x: spawnX ?? Math.cos(angle) * 42,
+      y: spawnY ?? Math.sin(angle) * 42,
+      ranged: Math.random() < 0.35,
+      patrolAngle: angle,
+      atkTimer: 0.15,
+      life: 16,
     });
   }
 
   private updateSkeletons(dt: number): void {
     for (let i = this.skeletons.length - 1; i >= 0; i--) {
       const s = this.skeletons[i];
-      s.angle += dt * 1.6;
       s.life -= dt;
       s.atkTimer -= dt;
       if (s.life <= 0) {
@@ -493,23 +652,59 @@ export class TowerEngine {
         continue;
       }
 
-      if (s.atkTimer <= 0 && this.enemies.length > 0) {
-        const sx = Math.cos(s.angle) * s.dist;
-        const sy = Math.sin(s.angle) * s.dist;
-        let closest: Enemy | null = null;
-        let minD = 95;
-        for (const e of this.enemies) {
-          const d = Math.hypot(e.x - sx, e.y - sy);
-          if (d < minD) {
-            minD = d;
-            closest = e;
-          }
+      // Find nearest enemy to THIS skeleton (autonomous hunting!)
+      let target: Enemy | null = null;
+      let bestDist = Infinity;
+      for (const e of this.enemies) {
+        const d = Math.hypot(e.x - s.x, e.y - s.y);
+        if (d < bestDist) {
+          bestDist = d;
+          target = e;
         }
-        if (closest) {
-          s.atkTimer = 0.7;
-          const dmg = this.stats.atk * 0.85 * this.stats.undeadPower;
-          this.damageEnemy(closest, dmg, false);
-          this.spawnParticles(closest.x, closest.y, '#c084fc', 3);
+      }
+
+      if (!target) {
+        // Patrol near tower when arena is clear
+        s.patrolAngle += dt * 1.4;
+        const px = Math.cos(s.patrolAngle) * 58;
+        const py = Math.sin(s.patrolAngle) * 58;
+        s.x += (px - s.x) * Math.min(1, dt * 5);
+        s.y += (py - s.y) * Math.min(1, dt * 5);
+        continue;
+      }
+
+      const dx = target.x - s.x;
+      const dy = target.y - s.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const engageRange = s.ranged ? 145 : target.radius + 14;
+
+      if (dist > engageRange) {
+        const moveSpeed = s.ranged ? 120 : 175;
+        s.x += (dx / dist) * moveSpeed * dt;
+        s.y += (dy / dist) * moveSpeed * dt;
+      } else if (s.atkTimer <= 0) {
+        if (s.ranged) {
+          s.atkTimer = 0.72;
+          this.projectiles.push({
+            kind: 'skel_bolt',
+            x: s.x,
+            y: s.y,
+            vx: (dx / dist) * 440,
+            vy: (dy / dist) * 440,
+            damage: this.stats.atk * 0.85 * this.stats.undeadPower,
+            crit: false,
+            color: '#e879f9',
+            radius: 3.5,
+            splashRadius: 0,
+            pierce: 0,
+            hitIds: new Set<number>(),
+            life: 0.9,
+          });
+        } else {
+          s.atkTimer = 0.55;
+          const dmg = this.stats.atk * 1.05 * this.stats.undeadPower;
+          this.damageEnemy(target, dmg, false);
+          this.spawnParticles(target.x, target.y, '#c084fc', 4);
         }
       }
     }
@@ -527,19 +722,17 @@ export class TowerEngine {
         continue;
       }
 
-      let removed = false;
       for (const e of this.enemies) {
         if (p.hitIds.has(e.id)) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + p.radius) {
           p.hitIds.add(e.id);
+          if (p.curse) {
+            e.cursed = true;
+            e.vulnMult = Math.max(e.vulnMult, 1.45);
+          }
+
           if (p.splashRadius > 0) {
-            this.rings.push({
-              radius: 8,
-              maxRadius: p.splashRadius,
-              color: p.color,
-              life: 0.16,
-              maxLife: 0.16,
-            });
+            this.rings.push({ x: p.x, y: p.y, radius: 6, maxRadius: p.splashRadius, color: p.color, life: 0.16, maxLife: 0.16 });
             for (const other of this.enemies) {
               if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splashRadius + other.radius) {
                 this.damageEnemy(other, p.damage, p.crit);
@@ -551,13 +744,11 @@ export class TowerEngine {
 
           if (p.pierce <= 0) {
             this.projectiles.splice(i, 1);
-            removed = true;
             break;
           }
           p.pierce--;
         }
       }
-      if (removed) continue;
     }
   }
 
@@ -566,6 +757,7 @@ export class TowerEngine {
       const e = this.enemies[i];
       if (e.hitFlash > 0) e.hitFlash -= dt;
       if (e.slowTimer > 0) e.slowTimer -= dt;
+      if (e.stunTimer > 0) e.stunTimer -= dt;
 
       if (e.hp <= 0) {
         this.onEnemyKilled(e);
@@ -573,19 +765,19 @@ export class TowerEngine {
         continue;
       }
 
+      if (e.stunTimer > 0) continue;
+
       const dist = Math.hypot(e.x, e.y);
       const spd = e.speed * (e.slowTimer > 0 ? 0.5 : 1);
       if (dist > 26 + e.radius) {
         e.x -= (e.x / dist) * spd * dt;
         e.y -= (e.y / dist) * spd * dt;
       } else {
-        // Enemy hits the Tower!
         this.onTowerHit(e);
         this.enemies.splice(i, 1);
       }
     }
 
-    // Check wave completion
     if (this.spawnedThisWave >= this.waveTarget && this.enemies.length === 0) {
       this.wave++;
       this.waveKills = 0;
@@ -608,9 +800,7 @@ export class TowerEngine {
     if (e.kind === 'boss') dmg *= 1 - this.stats.bossGuard;
     dmg *= 100 / (100 + this.stats.def);
 
-    // Hit cap: max % of maxHp per hit
     const capped = Math.min(dmg, this.stats.maxHp * this.stats.hitCap);
-
     let remaining = capped;
     if (this.shield > 0) {
       const absorbed = Math.min(this.shield, remaining);
@@ -642,12 +832,19 @@ export class TowerEngine {
     this.spawnParticles(e.x, e.y, e.color, e.kind === 'boss' ? 20 : 8);
     this.spawnFloatingText(e.x, e.y - 10, `+$${cashGain}`, '#ffd166');
 
+    if (e.kind === 'boss') {
+      const drop = rollGear(this.wave);
+      this.onGearDropCallback?.(drop);
+      this.spawnFloatingText(e.x, e.y - 28, `DROP: ${drop.name}!`, '#38bdf8');
+    }
+
     if (this.save.mainClass === 'warrior') {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.0035);
     }
 
-    if (this.save.mainClass === 'necro' && this.skeletons.length < this.stats.undeadCap && Math.random() < 0.35) {
-      this.spawnSkeleton(Math.atan2(e.y, e.x));
+    if (this.save.mainClass === 'necro' && this.skeletons.length < this.stats.undeadCap && Math.random() < 0.4) {
+      // Rise right where the enemy died!
+      this.spawnSkeleton(Math.atan2(e.y, e.x), e.x, e.y);
     }
   }
 
@@ -690,8 +887,7 @@ export class TowerEngine {
       const a = Math.random() * Math.PI * 2;
       const spd = 45 + Math.random() * 140;
       this.particles.push({
-        x,
-        y,
+        x, y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         life: 0.35 + Math.random() * 0.2,
@@ -715,18 +911,23 @@ export class TowerEngine {
       p.life -= dt;
       if (p.life <= 0) this.particles.splice(i, 1);
     }
-
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
       t.y -= 28 * dt;
       t.life -= dt;
       if (t.life <= 0) this.texts.splice(i, 1);
     }
-
     for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i];
-      r.life -= dt;
-      if (r.life <= 0) this.rings.splice(i, 1);
+      this.rings[i].life -= dt;
+      if (this.rings[i].life <= 0) this.rings.splice(i, 1);
+    }
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      this.slashes[i].life -= dt;
+      if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
+    }
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      this.beams[i].life -= dt;
+      if (this.beams[i].life <= 0) this.beams.splice(i, 1);
     }
   }
 
@@ -738,21 +939,14 @@ export class TowerEngine {
     const cx = this.width * 0.5 + (this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeMag : 0);
     const cy = this.height * 0.5 + (this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeMag : 0);
 
-    // Subtle neon grid
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
     ctx.lineWidth = 1;
     const grid = 44;
     for (let x = cx % grid; x < this.width; x += grid) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, this.height);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.height); ctx.stroke();
     }
     for (let y = cy % grid; y < this.height; y += grid) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(this.width, y);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.width, y); ctx.stroke();
     }
 
     ctx.save();
@@ -770,7 +964,19 @@ export class TowerEngine {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Expanding wave rings
+    // Warrior directional crescent slash arcs
+    for (const s of this.slashes) {
+      const t = 1 - s.life / s.maxLife;
+      ctx.strokeStyle = s.color;
+      ctx.globalAlpha = Math.max(0, 1 - t);
+      ctx.lineWidth = 8 * (1 - t * 0.5);
+      ctx.beginPath();
+      ctx.arc(0, 0, s.radius * (0.65 + 0.35 * t), s.angle - s.spread * 0.5, s.angle + s.spread * 0.5);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Expanding wave / splash rings
     for (const r of this.rings) {
       const t = 1 - r.life / r.maxLife;
       const rad = r.radius + (r.maxRadius - r.radius) * t;
@@ -778,19 +984,43 @@ export class TowerEngine {
       ctx.globalAlpha = Math.max(0, 1 - t);
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, rad, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
-    // Orbiting skeletons
-    for (const s of this.skeletons) {
-      const sx = Math.cos(s.angle) * s.dist;
-      const sy = Math.sin(s.angle) * s.dist;
-      ctx.fillStyle = '#c084fc';
+    // Beams (Thrust lance, Chain Lightning, Soul Drain)
+    for (const b of this.beams) {
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = Math.max(0, b.life / b.maxLife);
+      ctx.lineWidth = b.width;
       ctx.beginPath();
-      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      for (let i = 0; i < b.points.length; i++) {
+        const pt = b.points[i];
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x + (b.points.length > 2 ? (Math.random() - 0.5) * 10 : 0), pt.y + (b.points.length > 2 ? (Math.random() - 0.5) * 10 : 0));
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Autonomous Undead Hunters (Diamonds = Melee, Cyan-Purple Triangles = Ranged)
+    for (const s of this.skeletons) {
+      ctx.fillStyle = s.ranged ? '#a855f7' : '#e2e8f0';
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (s.ranged) {
+        ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+      } else {
+        ctx.moveTo(s.x, s.y - 7);
+        ctx.lineTo(s.x + 6, s.y);
+        ctx.lineTo(s.x, s.y + 7);
+        ctx.lineTo(s.x - 6, s.y);
+        ctx.closePath();
+      }
       ctx.fill();
+      ctx.stroke();
     }
 
     // Enemies
@@ -817,6 +1047,14 @@ export class TowerEngine {
       }
       ctx.fill();
 
+      if (e.cursed) {
+        ctx.strokeStyle = '#e879f9';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.radius + 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       if (e.hp < e.maxHp) {
         const w = e.radius * 2;
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -826,12 +1064,24 @@ export class TowerEngine {
       }
     }
 
-    // Projectiles
+    // Projectiles (Streaking Arrows vs Fireball/Shadow orbs)
     for (const p of this.projectiles) {
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === 'arrow') {
+        const spd = Math.max(1, Math.hypot(p.vx, p.vy));
+        const tx = p.x - (p.vx / spd) * 18;
+        const ty = p.y - (p.vy / spd) * 18;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.radius * 0.75;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Particles
@@ -842,7 +1092,7 @@ export class TowerEngine {
     }
     ctx.globalAlpha = 1;
 
-    // Central Tower (Hexagon + Inner Mix Ring + Shield Arc)
+    // Central Tower
     if (this.shield > 0) {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 3;
@@ -866,13 +1116,11 @@ export class TowerEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Inner core
     ctx.fillStyle = mainColor;
     ctx.beginPath();
     ctx.arc(0, 0, 10, 0, Math.PI * 2);
     ctx.fill();
 
-    // Floating combat text
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.textAlign = 'center';
     for (const t of this.texts) {

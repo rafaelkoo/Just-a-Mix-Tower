@@ -1,4 +1,4 @@
-import { CLASSES, ESSENCES, MIXES, TRIPLE_SAME_NAMES, getClassLevelFromXp } from './classes';
+import { BASIC_ATTACKS, CLASSES, ESSENCES, MIXES, TRIPLE_SAME_NAMES, getClassLevelFromXp } from './classes';
 import { ClassId, ComputedTowerStats, SaveData, StatBonus, StatKey, StatMod, WorkshopLevels } from './types';
 
 export interface InRunUpgrades {
@@ -34,13 +34,14 @@ function applyBonus(accs: Record<StatKey, Accumulator>, bonus?: StatBonus): void
 }
 
 function resolve(acc: Accumulator): number {
-  // Stat order: flat -> +% (summed) -> * (multiplied)
   return acc.flat * (1 + acc.pct) * acc.mult;
 }
 
 export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): ComputedTowerStats {
   const mainDef = CLASSES[save.mainClass];
   const mainLvl = getClassLevelFromXp(save.classXp[save.mainClass] || 0);
+  const basicId = save.basicAttacks?.[save.mainClass] ?? BASIC_ATTACKS[save.mainClass][0].id;
+  const basicDef = BASIC_ATTACKS[save.mainClass].find((b) => b.id === basicId) ?? BASIC_ATTACKS[save.mainClass][0];
 
   const accs: Record<StatKey, Accumulator> = {
     maxHp: makeAcc(mainDef.base.hp),
@@ -54,6 +55,23 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     summon: makeAcc(save.mainClass === 'necro' ? 3 : 0),
     cashMult: makeAcc(1),
   };
+
+  // Basic attack multipliers
+  applyMod(accs.atk, { mult: basicDef.dmgMult });
+  applyMod(accs.atkSpeed, { mult: basicDef.speedMult });
+  if (basicDef.rangeMult) applyMod(accs.range, { mult: basicDef.rangeMult });
+  if (basicId === 'charged') applyMod(accs.area, { mult: 1.4 });
+  if (basicId === 'raise_skeleton') applyMod(accs.summon, { flat: 2 });
+
+  // Equipped Gear (Weapon + Relic)
+  if (save.equipped?.weapon) {
+    const w = save.inventory.find((g) => g.id === save.equipped.weapon);
+    if (w) applyBonus(accs, w.bonus);
+  }
+  if (save.equipped?.relic) {
+    const r = save.inventory.find((g) => g.id === save.equipped.relic);
+    if (r) applyBonus(accs, r.bonus);
+  }
 
   // Workshop permanent upgrades
   const ws: WorkshopLevels = save.workshop;
@@ -74,7 +92,6 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
   let undeadPower = 1.0;
 
   if (!save.secondClass) {
-    // Single-class Mastery (專精): +1.5% HP & ATK per level + Lv10/25/50 milestones
     const masteryPct = Math.min(50, mainLvl) * 0.015;
     applyMod(accs.maxHp, { pct: masteryPct });
     applyMod(accs.atk, { pct: masteryPct });
@@ -115,8 +132,8 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     maxHp: Math.round(resolve(accs.maxHp)),
     atk: resolve(accs.atk),
     def: resolve(accs.def),
-    atkSpeed: Math.min(12, resolve(accs.atkSpeed)),
-    rangePx: Math.min(460, resolve(accs.range)),
+    atkSpeed: Math.min(14, resolve(accs.atkSpeed)),
+    rangePx: Math.min(480, resolve(accs.range)),
     crit: Math.min(0.85, resolve(accs.crit)),
     critDmg: resolve(accs.critDmg),
     areaMult: resolve(accs.area),
@@ -127,6 +144,7 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     bossGuard: mainDef.bossGuard,
     evasion: save.mainClass === 'archer' ? 0.25 : 0,
     titleName,
+    basicAttack: basicId,
   };
 }
 

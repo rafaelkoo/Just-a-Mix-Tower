@@ -1,5 +1,33 @@
 export type ClassId = 'warrior' | 'archer' | 'mage' | 'necro';
 
+export type BasicAttackId =
+  | 'slash' | 'thrust' | 'bash' | 'flurry'
+  | 'shot' | 'power_shot' | 'rapid_fire' | 'split_arrow'
+  | 'fireball' | 'chain_lightning' | 'charged' | 'split_spell'
+  | 'shadow_bolt' | 'soul_drain' | 'cursed_bolt' | 'raise_skeleton';
+
+export interface BasicAttackDef {
+  id: BasicAttackId;
+  classId: ClassId;
+  name: string;
+  desc: string;
+  dmgMult: number;
+  speedMult: number;
+  rangeMult?: number;
+}
+
+export type GearSlot = 'weapon' | 'relic';
+export type GearRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export interface GearItem {
+  id: string;
+  name: string;
+  slot: GearSlot;
+  rarity: GearRarity;
+  level: number;
+  bonus: StatBonus;
+}
+
 export type StatKey =
   | 'atk'
   | 'maxHp'
@@ -32,17 +60,17 @@ export interface ClassDef {
     atk: number;
     def: number;
     attackInterval: number;
-    range: number; // world units (scaled to px in renderer)
-    crit: number; // 0..1
-    critDmg: number; // e.g. 1.6
+    range: number;
+    crit: number;
+    critDmg: number;
   };
-  hitCap: number; // max % of maxHp per hit
-  bossGuard: number; // damage reduction vs boss (0..1)
+  hitCap: number;
+  bossGuard: number;
   dmgMult: number;
 }
 
 export interface MixDef {
-  key: string; // `${main}_${sub}`
+  key: string;
   main: ClassId;
   sub: ClassId;
   name: string;
@@ -51,7 +79,7 @@ export interface MixDef {
     id: string;
     name: string;
     cooldown: number;
-    power: number; // multiplier e.g. 3.0 = 300%
+    power: number;
     desc: string;
   };
 }
@@ -73,7 +101,7 @@ export interface ComputedTowerStats {
   maxHp: number;
   atk: number;
   def: number;
-  atkSpeed: number; // attacks per second
+  atkSpeed: number;
   rangePx: number;
   crit: number;
   critDmg: number;
@@ -85,6 +113,7 @@ export interface ComputedTowerStats {
   bossGuard: number;
   evasion: number;
   titleName: string;
+  basicAttack: BasicAttackId;
 }
 
 export interface WorkshopLevels {
@@ -103,7 +132,13 @@ export interface SaveData {
   mainClass: ClassId;
   secondClass: ClassId | null;
   thirdClass: ClassId | null;
+  basicAttacks: Record<ClassId, BasicAttackId>;
   classXp: Record<ClassId, number>;
   workshop: WorkshopLevels;
+  equipped: {
+    weapon: string | null;
+    relic: string | null;
+  };
+  inventory: GearItem[];
   muted: boolean;
 }

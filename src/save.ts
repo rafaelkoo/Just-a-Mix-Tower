@@ -1,6 +1,6 @@
 import { SaveData } from './sim/types';
 
-const SAVE_KEY = 'JustAMixTower_Save_v1';
+const SAVE_KEY = 'JustAMixTower_Save_v2';
 
 export function createDefaultSave(): SaveData {
   return {
@@ -10,6 +10,12 @@ export function createDefaultSave(): SaveData {
     mainClass: 'archer',
     secondClass: null,
     thirdClass: null,
+    basicAttacks: {
+      warrior: 'slash',
+      archer: 'shot',
+      mage: 'fireball',
+      necro: 'shadow_bolt',
+    },
     classXp: {
       warrior: 0,
       archer: 0,
@@ -24,6 +30,11 @@ export function createDefaultSave(): SaveData {
       cashMult: 0,
       coinMult: 0,
     },
+    equipped: {
+      weapon: null,
+      relic: null,
+    },
+    inventory: [],
     muted: false,
   };
 }
@@ -37,8 +48,11 @@ export function loadSave(): SaveData {
     return {
       ...def,
       ...parsed,
+      basicAttacks: { ...def.basicAttacks, ...(parsed.basicAttacks || {}) },
       classXp: { ...def.classXp, ...(parsed.classXp || {}) },
       workshop: { ...def.workshop, ...(parsed.workshop || {}) },
+      equipped: { ...def.equipped, ...(parsed.equipped || {}) },
+      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
     };
   } catch {
     return createDefaultSave();
