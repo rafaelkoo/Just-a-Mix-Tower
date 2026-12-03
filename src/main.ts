@@ -22,6 +22,7 @@ app.innerHTML = `
         <span class="pill" id="topWave">Wave 1</span>
         <span class="pill" id="topCoins">🪙 0</span>
         <button class="btn" id="btnSpeed">1x</button>
+        <button class="btn" id="btnAuto">Auto: OFF</button>
         <button class="btn" id="btnMute"></button>
         <button class="btn" id="btnMenu">Build / Mix</button>
       </div>
@@ -55,6 +56,7 @@ const topClassBadge = document.getElementById('topClassBadge') as HTMLSpanElemen
 const topWave = document.getElementById('topWave') as HTMLSpanElement;
 const topCoins = document.getElementById('topCoins') as HTMLSpanElement;
 const btnSpeed = document.getElementById('btnSpeed') as HTMLButtonElement;
+const btnAuto = document.getElementById('btnAuto') as HTMLButtonElement;
 const btnMute = document.getElementById('btnMute') as HTMLButtonElement;
 const btnMenu = document.getElementById('btnMenu') as HTMLButtonElement;
 const hpFill = document.getElementById('hpFill') as HTMLDivElement;
@@ -102,6 +104,14 @@ btnSpeed.addEventListener('click', () => {
   speedIdx = (speedIdx + 1) % SPEEDS.length;
   engine.speedMult = SPEEDS[speedIdx];
   btnSpeed.textContent = `${engine.speedMult}x`;
+  sfx.playClick();
+});
+
+let autoBuy = false;
+btnAuto.addEventListener('click', () => {
+  autoBuy = !autoBuy;
+  btnAuto.textContent = autoBuy ? 'Auto: ON' : 'Auto: OFF';
+  btnAuto.classList.toggle('btn-primary', autoBuy);
   sfx.playClick();
 });
 
@@ -518,7 +528,22 @@ function loop(now: number): void {
   lastTime = now;
 
   engine.tick(dt);
-  const snap = engine.getSnapshot();
+  let snap = engine.getSnapshot();
+
+  if (autoBuy && snap.running && !snap.ended) {
+    for (let k = 0; k < 5; k++) {
+      let cheapest: { def: InRunDef; cost: number } | null = null;
+      for (const def of IN_RUN_DEFS) {
+        const cost = getUpgradeCost(def.baseCost, snap.inRun[def.key], def.growth);
+        if (snap.cash >= cost && (!cheapest || cost < cheapest.cost)) {
+          cheapest = { def, cost };
+        }
+      }
+      if (!cheapest) break;
+      engine.tryBuyInRun(cheapest.def.key, cheapest.cost);
+      snap = engine.getSnapshot();
+    }
+  }
 
   topClassBadge.textContent = `${snap.stats.titleName} Lv.${save.secondClass ? snap.stats.mixLevel : snap.stats.mainLevel}`;
   topWave.textContent = `Wave ${snap.wave} (${snap.waveKills}/${snap.waveTarget})`;
