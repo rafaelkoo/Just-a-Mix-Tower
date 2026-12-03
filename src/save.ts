@@ -22,6 +22,7 @@ export function createDefaultSave(): SaveData {
       mage: 0,
       necro: 0,
     },
+    mixXp: {},
     workshop: {
       atk: 0,
       atkSpeed: 0,
@@ -50,6 +51,7 @@ export function loadSave(): SaveData {
       ...parsed,
       basicAttacks: { ...def.basicAttacks, ...(parsed.basicAttacks || {}) },
       classXp: { ...def.classXp, ...(parsed.classXp || {}) },
+      mixXp: { ...(parsed.mixXp || {}) },
       workshop: { ...def.workshop, ...(parsed.workshop || {}) },
       equipped: { ...def.equipped, ...(parsed.equipped || {}) },
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],

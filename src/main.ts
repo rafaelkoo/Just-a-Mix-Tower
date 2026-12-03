@@ -76,6 +76,8 @@ const engine = new TowerEngine(
     save.classXp[save.mainClass] = (save.classXp[save.mainClass] || 0) + snap.xpEarned;
     if (save.secondClass) {
       save.classXp[save.secondClass] = (save.classXp[save.secondClass] || 0) + Math.round(snap.xpEarned * 0.5);
+      const mixKey = `${save.mainClass}_${save.secondClass}`;
+      save.mixXp[mixKey] = (save.mixXp[mixKey] || 0) + snap.xpEarned;
     }
     if (save.thirdClass) {
       save.classXp[save.thirdClass] = (save.classXp[save.thirdClass] || 0) + Math.round(snap.xpEarned * 0.5);
@@ -226,8 +228,9 @@ function renderModal(): void {
       ...CLASS_ORDER.map((id) => {
         const c = CLASSES[id];
         const m = getMixDef(save.mainClass, id)!;
+        const mLv = getClassLevelFromXp(save.mixXp?.[`${save.mainClass}_${id}`] || 0);
         return `<button class="class-card ${save.secondClass === id ? 'active' : ''}" data-sub="${id}">
-          <div class="name">${c.icon} ${m.name}</div>
+          <div class="name">${c.icon} ${m.name} <span style="color:var(--accent)">Lv.${mLv}</span></div>
           <div class="sub">Sig: ${m.signature.name} (${m.signature.cooldown}s)</div>
         </button>`;
       }),
@@ -241,8 +244,9 @@ function renderModal(): void {
           </button>`,
           ...CLASS_ORDER.map((id) => {
             const e = ESSENCES[id];
+            const tLv = getClassLevelFromXp(save.classXp[id] || 0);
             return `<button class="class-card ${save.thirdClass === id ? 'active' : ''}" data-third="${id}">
-              <div class="name">${CLASSES[id].icon} ${e.prefix}</div>
+              <div class="name">${CLASSES[id].icon} ${e.prefix} <span style="color:var(--accent)">Lv.${tLv}</span></div>
               <div class="sub">${e.echo.desc}</div>
             </button>`;
           }),
@@ -255,7 +259,7 @@ function renderModal(): void {
       <div class="mix-preview">
         <div>
           <div style="font-size:12px; color:var(--muted);">ACTIVE BUILD</div>
-          <div style="font-size:18px; font-weight:800; color:var(--accent);">${preview.titleName}</div>
+          <div style="font-size:18px; font-weight:800; color:var(--accent);">${preview.titleName} <span style="font-size:13px; color:var(--text);">Lv.${save.secondClass ? preview.mixLevel : preview.mainLevel}</span></div>
           <div style="font-size:12px; color:var(--muted); margin-top:2px;">
             ${mix ? `Signature: ${mix.signature.name} — ${mix.signature.desc}` : 'Pure Single-Class Mastery Active'}
             ${ess ? ` · ${ess.echo.desc}` : ''}
@@ -516,7 +520,7 @@ function loop(now: number): void {
   engine.tick(dt);
   const snap = engine.getSnapshot();
 
-  topClassBadge.textContent = snap.stats.titleName;
+  topClassBadge.textContent = `${snap.stats.titleName} Lv.${save.secondClass ? snap.stats.mixLevel : snap.stats.mainLevel}`;
   topWave.textContent = `Wave ${snap.wave} (${snap.waveKills}/${snap.waveTarget})`;
   topCoins.textContent = `🪙 ${save.coins}`;
 

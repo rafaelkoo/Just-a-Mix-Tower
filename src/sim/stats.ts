@@ -90,6 +90,8 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
 
   let titleName = mainDef.name;
   let undeadPower = 1.0;
+  let mixLevel = 0;
+  let thirdLevel = 0;
 
   if (!save.secondClass) {
     // Early game (Lv 1-9): modest +1.5%/lv; Late game (Lv 10+): scales up to match 3rd-class Essence!
@@ -116,15 +118,32 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     }
     titleName = `Pure ${mainDef.name}`;
   } else {
-    const mix = MIXES[`${save.mainClass}_${save.secondClass}`];
+    const mixKey = `${save.mainClass}_${save.secondClass}`;
+    const mix = MIXES[mixKey];
+    const subLvl = getClassLevelFromXp(save.classXp[save.secondClass] || 0);
+    mixLevel = getClassLevelFromXp(save.mixXp?.[mixKey] || 0);
+
+    // Each mixed class has its own level + benefits from both main & second class levels
+    const mixScale = Math.min(50, mixLevel - 1) * 0.015 + Math.min(50, subLvl - 1) * 0.008;
+    if (mixScale > 0) {
+      applyMod(accs.atk, { pct: mixScale });
+      applyMod(accs.maxHp, { pct: mixScale });
+    }
+
     if (mix) {
       applyBonus(accs, mix.bonus);
       titleName = mix.name;
     }
 
     if (save.thirdClass) {
+      thirdLevel = getClassLevelFromXp(save.classXp[save.thirdClass] || 0);
       const ess = ESSENCES[save.thirdClass];
       applyBonus(accs, ess.bonus);
+      const thirdScale = Math.min(50, thirdLevel - 1) * 0.01;
+      if (thirdScale > 0) {
+        applyMod(accs.atk, { pct: thirdScale });
+        applyMod(accs.maxHp, { pct: thirdScale });
+      }
       if (save.mainClass === save.secondClass && save.secondClass === save.thirdClass) {
         titleName = TRIPLE_SAME_NAMES[save.mainClass];
         applyMod(accs.atk, { mult: 1.12 });
@@ -151,6 +170,9 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     evasion: save.mainClass === 'archer' ? 0.25 : 0,
     titleName,
     basicAttack: basicId,
+    mainLevel: mainLvl,
+    mixLevel,
+    thirdLevel,
   };
 }
 

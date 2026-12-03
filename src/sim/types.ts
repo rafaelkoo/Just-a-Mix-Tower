@@ -114,6 +114,9 @@ export interface ComputedTowerStats {
   evasion: number;
   titleName: string;
   basicAttack: BasicAttackId;
+  mainLevel: number;
+  mixLevel: number;
+  thirdLevel: number;
 }
 
 export interface WorkshopLevels {
@@ -134,6 +137,7 @@ export interface SaveData {
   thirdClass: ClassId | null;
   basicAttacks: Record<ClassId, BasicAttackId>;
   classXp: Record<ClassId, number>;
+  mixXp: Record<string, number>;
   workshop: WorkshopLevels;
   equipped: {
     weapon: string | null;
