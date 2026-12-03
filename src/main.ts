@@ -5,7 +5,7 @@ import { loadSave, persistSave } from './save';
 import { BASIC_ATTACKS, CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
 import { RARITY_COLORS, formatGearBonus, getSalvageCoins, rollGear } from './sim/gear';
 import { InRunUpgrades, computeTowerStats, getMixDef, getUpgradeCost } from './sim/stats';
-import { SKILL_TREES, TIER_REQUIREMENTS, MIX_TREES, getActiveTotalSpent, getSpentPoints, isTierUnlocked } from './sim/tree';
+import { SKILL_TREES, TIER_REQUIREMENTS, MIX_TREES, getActiveTotalSpent, isTierUnlocked } from './sim/tree';
 import { BasicAttackId, ClassId, GearItem, WorkshopLevels } from './sim/types';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
