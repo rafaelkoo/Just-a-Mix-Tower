@@ -1,4 +1,5 @@
 import { BASIC_ATTACKS, CLASSES, ESSENCES, MIXES, TRIPLE_SAME_NAMES, getClassLevelFromXp } from './classes';
+import { SKILL_TREES } from './tree';
 import { ClassId, ComputedTowerStats, SaveData, StatBonus, StatKey, StatMod, WorkshopLevels } from './types';
 
 export interface InRunUpgrades {
@@ -93,6 +94,50 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
   let mixLevel = 0;
   let thirdLevel = 0;
 
+  // Apply Main Class Skill Tree stat bonuses & mechanical flags
+  const treeRanks = save.trees?.[save.mainClass]?.ranks || {};
+  const treeScale = !save.secondClass && mainLvl >= 20 ? 1.35 : 1.0; // Pure Mastery strengthens tree passives!
+  for (const node of SKILL_TREES[save.mainClass]) {
+    const rank = treeRanks[node.id] || 0;
+    if (rank <= 0 || !node.perRank) continue;
+    for (let r = 0; r < rank; r++) {
+      for (const k of Object.keys(node.perRank) as StatKey[]) {
+        const mod = node.perRank[k];
+        if (!mod) continue;
+        applyMod(accs[k], {
+          flat: mod.flat ? mod.flat * treeScale : undefined,
+          pct: mod.pct ? mod.pct * treeScale : undefined,
+          mult: mod.mult,
+        });
+      }
+    }
+  }
+
+  const rGet = (id: string) => treeRanks[id] || 0;
+  const warriorArcDeg = Math.min(360, 150 + rGet('w_wide_cleave') * 30);
+  const warriorWaves = rGet('w_sword_wave');
+  const warriorKillHealPct = 0.0035 + rGet('w_bloodlust') * 0.0025;
+  const warriorWhirlwind = rGet('w_whirlwind') > 0;
+  const thornsPct = rGet('w_thorns') * 0.4;
+
+  const archerExtraArrows = rGet('a_multishot');
+  const archerPierceBonus = rGet('a_pierce');
+  const archerExplosiveRadius = rGet('a_explosive') > 0 ? 42 + (rGet('a_explosive') - 1) * 14 : 0;
+  const archerSkyfall = rGet('a_skyfall') > 0;
+  const bossDmgMult = (save.mainClass === 'archer' ? 1.4 : 1.0) + rGet('a_weak_spot') * 0.25;
+
+  const mageChainJumps = 4 + rGet('m_chain_arc');
+  const mageShieldCapPct = 0.15 + rGet('m_mana_shield') * 0.06;
+  const mageSplitBolts = rGet('m_split_nova');
+  const mageSlowSec = rGet('m_frostburn') > 0 ? 2.0 : 0;
+  const mageCataclysm = rGet('m_cataclysm') > 0;
+
+  undeadPower *= 1 + rGet('n_dark_power') * 0.15;
+  const necroUndeadSpeedMult = 1 + rGet('n_frenzy') * 0.2;
+  const necroExplodeMult = rGet('n_volatile') > 0 ? 1.2 * rGet('n_volatile') : 0;
+  const necroRangedChance = 0.35 + rGet('n_ranged_mages') * 0.2;
+  const necroLordOfDeath = rGet('n_lord_of_death') > 0;
+
   if (!save.secondClass) {
     // Early game (Lv 1-9): modest +1.5%/lv; Late game (Lv 10+): scales up to match 3rd-class Essence!
     const earlyPct = Math.min(9, mainLvl) * 0.015;
@@ -173,6 +218,25 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     mainLevel: mainLvl,
     mixLevel,
     thirdLevel,
+    warriorArcDeg,
+    warriorWaves,
+    warriorKillHealPct,
+    warriorWhirlwind,
+    archerExtraArrows,
+    archerPierceBonus,
+    archerExplosiveRadius,
+    archerSkyfall,
+    mageChainJumps,
+    mageShieldCapPct,
+    mageSplitBolts,
+    mageSlowSec,
+    mageCataclysm,
+    necroUndeadSpeedMult,
+    necroExplodeMult,
+    necroRangedChance,
+    necroLordOfDeath,
+    thornsPct,
+    bossDmgMult,
   };
 }
 

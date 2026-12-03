@@ -23,6 +23,12 @@ export function createDefaultSave(): SaveData {
       necro: 0,
     },
     mixXp: {},
+    trees: {
+      warrior: { ranks: {} },
+      archer: { ranks: {} },
+      mage: { ranks: {} },
+      necro: { ranks: {} },
+    },
     workshop: {
       atk: 0,
       atkSpeed: 0,
@@ -52,6 +58,12 @@ export function loadSave(): SaveData {
       basicAttacks: { ...def.basicAttacks, ...(parsed.basicAttacks || {}) },
       classXp: { ...def.classXp, ...(parsed.classXp || {}) },
       mixXp: { ...(parsed.mixXp || {}) },
+      trees: {
+        warrior: { ranks: { ...(parsed.trees?.warrior?.ranks || {}) } },
+        archer: { ranks: { ...(parsed.trees?.archer?.ranks || {}) } },
+        mage: { ranks: { ...(parsed.trees?.mage?.ranks || {}) } },
+        necro: { ranks: { ...(parsed.trees?.necro?.ranks || {}) } },
+      },
       workshop: { ...def.workshop, ...(parsed.workshop || {}) },
       equipped: { ...def.equipped, ...(parsed.equipped || {}) },
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],

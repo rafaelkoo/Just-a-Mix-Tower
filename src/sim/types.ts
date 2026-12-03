@@ -48,6 +48,21 @@ export interface StatMod {
 
 export type StatBonus = Partial<Record<StatKey, StatMod>>;
 
+export interface TreeNodeDef {
+  id: string;
+  classId: ClassId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  desc: string;
+  maxRank: number;
+  perRank?: StatBonus;
+  mechKey?: string;
+}
+
+export interface TreeState {
+  ranks: Record<string, number>;
+}
+
 export interface ClassDef {
   id: ClassId;
   name: string;
@@ -117,6 +132,26 @@ export interface ComputedTowerStats {
   mainLevel: number;
   mixLevel: number;
   thirdLevel: number;
+  // Skill tree mechanical flags
+  warriorArcDeg: number;
+  warriorWaves: number;
+  warriorKillHealPct: number;
+  warriorWhirlwind: boolean;
+  archerExtraArrows: number;
+  archerPierceBonus: number;
+  archerExplosiveRadius: number;
+  archerSkyfall: boolean;
+  mageChainJumps: number;
+  mageShieldCapPct: number;
+  mageSplitBolts: number;
+  mageSlowSec: number;
+  mageCataclysm: boolean;
+  necroUndeadSpeedMult: number;
+  necroExplodeMult: number;
+  necroRangedChance: number;
+  necroLordOfDeath: boolean;
+  thornsPct: number;
+  bossDmgMult: number;
 }
 
 export interface WorkshopLevels {
@@ -138,6 +173,7 @@ export interface SaveData {
   basicAttacks: Record<ClassId, BasicAttackId>;
   classXp: Record<ClassId, number>;
   mixXp: Record<string, number>;
+  trees: Record<ClassId, TreeState>;
   workshop: WorkshopLevels;
   equipped: {
     weapon: string | null;

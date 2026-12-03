@@ -5,6 +5,7 @@ import { loadSave, persistSave } from './save';
 import { BASIC_ATTACKS, CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
 import { RARITY_COLORS, formatGearBonus, getSalvageCoins, rollGear } from './sim/gear';
 import { InRunUpgrades, computeTowerStats, getMixDef, getUpgradeCost } from './sim/stats';
+import { SKILL_TREES, TIER_REQUIREMENTS, getSpentPoints, isTierUnlocked } from './sim/tree';
 import { BasicAttackId, ClassId, GearItem, WorkshopLevels } from './sim/types';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -65,7 +66,7 @@ const hudCash = document.getElementById('hudCash') as HTMLSpanElement;
 const hudSig = document.getElementById('hudSig') as HTMLSpanElement;
 const upgradeGrid = document.getElementById('upgradeGrid') as HTMLDivElement;
 
-let activeTab: 'mix' | 'gear' | 'workshop' = 'mix';
+let activeTab: 'mix' | 'tree' | 'gear' | 'workshop' = 'mix';
 let lastEndedSnap: RunSnapshot | null = null;
 
 const engine = new TowerEngine(
@@ -199,10 +200,16 @@ function renderModal(): void {
        </div>`
     : '';
 
+  const mainLv = getClassLevelFromXp(save.classXp[save.mainClass] || 0);
+  const treeState = save.trees[save.mainClass] || { ranks: {} };
+  const spentPts = getSpentPoints(treeState);
+  const availPts = Math.max(0, mainLv - spentPts);
+
   const tabsHtml = `
     <div class="modal-header">
-      <div class="tabs">
+      <div class="tabs" style="flex-wrap:wrap;">
         <button class="btn ${activeTab === 'mix' ? 'btn-primary' : ''}" id="tabMix">Class Mixer</button>
+        <button class="btn ${activeTab === 'tree' ? 'btn-primary' : ''}" id="tabTree">Skill Tree (${availPts} pts)</button>
         <button class="btn ${activeTab === 'gear' ? 'btn-primary' : ''}" id="tabGear">Gear (${save.inventory.length})</button>
         <button class="btn ${activeTab === 'workshop' ? 'btn-primary' : ''}" id="tabWorkshop">Workshop (🪙 ${save.coins})</button>
       </div>
@@ -341,6 +348,70 @@ function renderModal(): void {
         renderModal();
       })
     );
+  } else if (activeTab === 'tree') {
+    const mainDef = CLASSES[save.mainClass];
+    const nodes = SKILL_TREES[save.mainClass];
+    const tiers: (1 | 2 | 3 | 4 | 5)[] = [1, 2, 3, 4, 5];
+
+    const tierBlocks = tiers
+      .map((tier) => {
+        const req = TIER_REQUIREMENTS[tier];
+        const unlocked = isTierUnlocked(treeState, tier);
+        const tierNodes = nodes.filter((n) => n.tier === tier);
+        const cards = tierNodes
+          .map((n) => {
+            const rank = treeState.ranks[n.id] || 0;
+            const maxed = rank >= n.maxRank;
+            const canBuy = unlocked && !maxed && availPts > 0;
+            return `<button class="class-card ${rank > 0 ? 'active' : ''}" data-node="${n.id}" ${canBuy ? '' : 'disabled'} style="opacity:${unlocked ? 1 : 0.45};">
+              <div class="name">${n.name} <span style="color:var(--accent)">${rank}/${n.maxRank}</span></div>
+              <div class="sub">${n.desc}</div>
+            </button>`;
+          })
+          .join('');
+        return `<div>
+          <div class="section-label">Tier ${tier} ${unlocked ? '(Unlocked)' : `(Requires ${req} pts spent)`}</div>
+          <div class="class-grid">${cards}</div>
+        </div>`;
+      })
+      .join('');
+
+    modal.innerHTML = `
+      ${tabsHtml}
+      ${endBanner}
+      <div class="mix-preview">
+        <div>
+          <div style="font-size:12px; color:var(--muted);">CLASS SKILL TREE (POINTS = CLASS LEVEL)</div>
+          <div style="font-size:17px; font-weight:800; color:${mainDef.color};">${mainDef.icon} ${mainDef.name} Lv.${mainLv} · Available: ${availPts} pts</div>
+        </div>
+        <button class="btn" id="btnRespecTree">Free Respec (${spentPts} pts)</button>
+      </div>
+      ${tierBlocks}
+    `;
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-node]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const id = b.dataset.node!;
+        const node = nodes.find((n) => n.id === id);
+        if (!node) return;
+        const cur = treeState.ranks[id] || 0;
+        if (cur >= node.maxRank || availPts <= 0 || !isTierUnlocked(treeState, node.tier)) return;
+        treeState.ranks[id] = cur + 1;
+        save.trees[save.mainClass] = treeState;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    document.getElementById('btnRespecTree')?.addEventListener('click', () => {
+      save.trees[save.mainClass] = { ranks: {} };
+      persistSave(save);
+      engine.setSave(save);
+      sfx.playClick();
+      renderModal();
+    });
   } else if (activeTab === 'gear') {
     const eqW = save.equipped.weapon ? save.inventory.find((g) => g.id === save.equipped.weapon) : null;
     const eqR = save.equipped.relic ? save.inventory.find((g) => g.id === save.equipped.relic) : null;
@@ -499,6 +570,11 @@ function renderModal(): void {
 
   document.getElementById('tabMix')?.addEventListener('click', () => {
     activeTab = 'mix';
+    sfx.playClick();
+    renderModal();
+  });
+  document.getElementById('tabTree')?.addEventListener('click', () => {
+    activeTab = 'tree';
     sfx.playClick();
     renderModal();
   });

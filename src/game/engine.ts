@@ -143,6 +143,7 @@ export class TowerEngine {
   private attackTimer = 0;
   private castCount = 0;
   private sigTimer = 0;
+  private t5Timer = 0;
   private shakeTimer = 0;
   private shakeMag = 0;
 
@@ -210,6 +211,7 @@ export class TowerEngine {
     this.attackTimer = 0;
     this.castCount = 0;
     this.sigTimer = 2.0;
+    this.t5Timer = 4.0;
 
     this.enemies = [];
     this.projectiles = [];
@@ -284,6 +286,7 @@ export class TowerEngine {
         this.updateSpawner(dt);
         this.updateTowerAttack(dt);
         this.updateSignature(dt);
+        this.updateTreeT5Procs(dt);
         this.updateSkeletons(dt);
         this.updateProjectiles(dt);
         this.updateEnemies(dt);
@@ -405,12 +408,13 @@ export class TowerEngine {
           e.y += (e.y / dist) * 8;
         }
       } else {
-        // Slash / Flurry: directional 150° crescent arc!
-        const spread = (150 * Math.PI) / 180;
+        // Slash / Flurry: directional crescent arc scaled by Wide Cleave + optional Sword Wave projectiles!
+        const spread = (this.stats.warriorArcDeg * Math.PI) / 180;
         this.slashes.push({ angle: aimAngle, spread, radius: this.stats.rangePx, color: mainDef.color, life: 0.18, maxLife: 0.18 });
         const inArc = this.enemies
           .filter((e) => {
             if (Math.hypot(e.x, e.y) > this.stats.rangePx + e.radius) return false;
+            if (this.stats.warriorArcDeg >= 355) return true;
             const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(e.y, e.x) - aimAngle), Math.cos(Math.atan2(e.y, e.x) - aimAngle)));
             return diff <= spread * 0.55;
           })
@@ -423,17 +427,32 @@ export class TowerEngine {
           e.x += (e.x / dist) * 6;
           e.y += (e.y / dist) * 6;
         }
+        for (let w = 0; w < this.stats.warriorWaves; w++) {
+          const wa = aimAngle + (w - (this.stats.warriorWaves - 1) * 0.5) * 0.22;
+          const { dmg, isCrit } = this.rollDamage(0.85, target.kind === 'boss');
+          this.projectiles.push({
+            kind: 'arrow',
+            x: Math.cos(wa) * 20, y: Math.sin(wa) * 20,
+            vx: Math.cos(wa) * 560, vy: Math.sin(wa) * 560,
+            damage: dmg, crit: isCrit, color: '#ff8a65', radius: 7, splashRadius: 0, pierce: 5, hitIds: new Set<number>(), life: 1.1,
+          });
+        }
       }
       return;
     }
 
-    // 2. ARCHER ATTACKS (Streaking arrows, power rail, 3-arrow split fan)
+    // 2. ARCHER ATTACKS (Streaking arrows, power rail, Multishot + Split Arrow fan)
     if (mainDef.attack === 'arrow') {
-      const pierce = basic === 'power_shot' ? 2 : 1;
-      const angles = basic === 'split_arrow' ? [aimAngle - 0.24, aimAngle, aimAngle + 0.24] : [aimAngle];
+      const pierce = (basic === 'power_shot' ? 2 : 1) + this.stats.archerPierceBonus;
+      const baseCount = (basic === 'split_arrow' ? 3 : 1) + this.stats.archerExtraArrows;
+      const angles: number[] = [];
+      for (let i = 0; i < baseCount; i++) {
+        angles.push(aimAngle + (i - (baseCount - 1) * 0.5) * 0.18);
+      }
       for (let i = 0; i < angles.length; i++) {
         const a = angles[i];
-        const mult = basic === 'split_arrow' && i !== 1 ? 0.5 : 1.0;
+        const isCenter = i === Math.floor(angles.length / 2);
+        const mult = basic === 'split_arrow' && !isCenter ? 0.5 : 1.0;
         const { dmg, isCrit } = this.rollDamage(mult, target.kind === 'boss');
         const speed = basic === 'power_shot' ? 880 : 700;
         this.projectiles.push({
@@ -446,7 +465,7 @@ export class TowerEngine {
           crit: isCrit,
           color: basic === 'power_shot' ? '#ffd166' : mainDef.color,
           radius: basic === 'power_shot' ? 6 : 4,
-          splashRadius: 0,
+          splashRadius: this.stats.archerExplosiveRadius,
           pierce,
           hitIds: new Set<number>(),
           life: 1.4,
@@ -461,11 +480,12 @@ export class TowerEngine {
         const pts: { x: number; y: number }[] = [{ x: 0, y: 0 }];
         const hit = new Set<number>();
         let cur: Enemy | null = target;
-        for (let jump = 0; jump < 4 && cur; jump++) {
+        for (let jump = 0; jump < this.stats.mageChainJumps && cur; jump++) {
           hit.add(cur.id);
           pts.push({ x: cur.x, y: cur.y });
           const { dmg, isCrit } = this.rollDamage(jump === 0 ? 1.0 : 0.78, cur.kind === 'boss');
           this.damageEnemy(cur, dmg, isCrit);
+          if (this.stats.mageSlowSec > 0) cur.slowTimer = Math.max(cur.slowTimer, this.stats.mageSlowSec);
           let next: Enemy | null = null;
           let bestD = 160 * this.stats.areaMult;
           for (const cand of this.enemies) {
@@ -477,7 +497,7 @@ export class TowerEngine {
         }
         this.beams.push({ points: pts, color: '#38bdf8', width: 3.5, life: 0.16, maxLife: 0.16 });
         if (this.castCount % 2 === 0) {
-          this.shield = Math.min(this.stats.maxHp * 0.15, this.shield + this.stats.maxHp * 0.03);
+          this.shield = Math.min(this.stats.maxHp * this.stats.mageShieldCapPct, this.shield + this.stats.maxHp * 0.03);
         }
         return;
       }
@@ -486,7 +506,7 @@ export class TowerEngine {
         const sorted = [...this.enemies]
           .filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius)
           .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
-          .slice(0, 3);
+          .slice(0, 3 + this.stats.mageSplitBolts);
         for (const t of sorted) {
           const a = Math.atan2(t.y, t.x);
           const { dmg, isCrit } = this.rollDamage(1.0, t.kind === 'boss');
@@ -514,7 +534,7 @@ export class TowerEngine {
       if (this.castCount % 2 === 0) {
         color = '#fbbf24';
         splash *= 1.35;
-        this.shield = Math.min(this.stats.maxHp * 0.15, this.shield + this.stats.maxHp * 0.03);
+        this.shield = Math.min(this.stats.maxHp * this.stats.mageShieldCapPct, this.shield + this.stats.maxHp * 0.03);
       }
       const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
       this.projectiles.push({
@@ -635,12 +655,55 @@ export class TowerEngine {
     }
   }
 
+  private updateTreeT5Procs(dt: number): void {
+    if (this.enemies.length === 0) return;
+    this.t5Timer -= dt;
+    if (this.t5Timer > 0) return;
+
+    if (this.stats.warriorWhirlwind) {
+      this.t5Timer = 4.5;
+      this.rings.push({ x: 0, y: 0, radius: 22, maxRadius: this.stats.rangePx * 1.15, color: '#ff5c5c', life: 0.3, maxLife: 0.3 });
+      this.spawnFloatingText(0, -56, 'WHIRLWIND!', '#ff5c5c');
+      for (const e of this.enemies) {
+        if (Math.hypot(e.x, e.y) <= this.stats.rangePx * 1.15 + e.radius) {
+          const { dmg, isCrit } = this.rollDamage(1.8, e.kind === 'boss');
+          this.damageEnemy(e, dmg, isCrit);
+        }
+      }
+    } else if (this.stats.archerSkyfall) {
+      this.t5Timer = 7.0;
+      this.spawnFloatingText(0, -56, 'SKYFALL!', '#4de88a');
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12;
+        const { dmg, isCrit } = this.rollDamage(1.5, false);
+        this.projectiles.push({
+          kind: 'arrow', x: 0, y: 0, vx: Math.cos(a) * 760, vy: Math.sin(a) * 760,
+          damage: dmg, crit: isCrit, color: '#4de88a', radius: 5, splashRadius: 0, pierce: 3, hitIds: new Set<number>(), life: 1.2,
+        });
+      }
+    } else if (this.stats.mageCataclysm) {
+      this.t5Timer = 9.0;
+      this.spawnFloatingText(0, -56, 'CATACLYSM!', '#38bdf8');
+      for (const e of [...this.enemies].slice(0, 6)) {
+        this.rings.push({ x: e.x, y: e.y, radius: 8, maxRadius: 72, color: '#38bdf8', life: 0.25, maxLife: 0.25 });
+        const { dmg, isCrit } = this.rollDamage(3.5, e.kind === 'boss');
+        this.damageEnemy(e, dmg, isCrit);
+      }
+    } else if (this.stats.necroLordOfDeath) {
+      this.t5Timer = 5.0;
+      this.spawnSkeleton(Math.random() * Math.PI * 2);
+      this.spawnSkeleton(Math.random() * Math.PI * 2);
+    } else {
+      this.t5Timer = 3.0;
+    }
+  }
+
   private spawnSkeleton(angle: number, spawnX?: number, spawnY?: number): void {
     if (this.skeletons.length >= Math.max(2, this.stats.undeadCap + 4)) return;
     this.skeletons.push({
       x: spawnX ?? Math.cos(angle) * 42,
       y: spawnY ?? Math.sin(angle) * 42,
-      ranged: Math.random() < 0.35,
+      ranged: Math.random() < this.stats.necroRangedChance,
       patrolAngle: angle,
       atkTimer: 0.15,
       life: 16,
@@ -653,11 +716,18 @@ export class TowerEngine {
       s.life -= dt;
       s.atkTimer -= dt;
       if (s.life <= 0) {
+        if (this.stats.necroExplodeMult > 0) {
+          this.rings.push({ x: s.x, y: s.y, radius: 6, maxRadius: 56, color: '#c084fc', life: 0.2, maxLife: 0.2 });
+          for (const e of this.enemies) {
+            if (Math.hypot(e.x - s.x, e.y - s.y) <= 56 + e.radius) {
+              this.damageEnemy(e, this.stats.atk * this.stats.necroExplodeMult, false);
+            }
+          }
+        }
         this.skeletons.splice(i, 1);
         continue;
       }
 
-      // Find nearest enemy to THIS skeleton (autonomous hunting!)
       let target: Enemy | null = null;
       let bestDist = Infinity;
       for (const e of this.enemies) {
@@ -669,7 +739,6 @@ export class TowerEngine {
       }
 
       if (!target) {
-        // Patrol near tower when arena is clear
         s.patrolAngle += dt * 1.4;
         const px = Math.cos(s.patrolAngle) * 58;
         const py = Math.sin(s.patrolAngle) * 58;
@@ -684,12 +753,12 @@ export class TowerEngine {
       const engageRange = s.ranged ? 145 : target.radius + 14;
 
       if (dist > engageRange) {
-        const moveSpeed = s.ranged ? 120 : 175;
+        const moveSpeed = (s.ranged ? 120 : 175) * this.stats.necroUndeadSpeedMult;
         s.x += (dx / dist) * moveSpeed * dt;
         s.y += (dy / dist) * moveSpeed * dt;
       } else if (s.atkTimer <= 0) {
         if (s.ranged) {
-          s.atkTimer = 0.72;
+          s.atkTimer = 0.72 / this.stats.necroUndeadSpeedMult;
           this.projectiles.push({
             kind: 'skel_bolt',
             x: s.x,
@@ -706,7 +775,7 @@ export class TowerEngine {
             life: 0.9,
           });
         } else {
-          s.atkTimer = 0.55;
+          s.atkTimer = 0.55 / this.stats.necroUndeadSpeedMult;
           const dmg = this.stats.atk * 1.05 * this.stats.undeadPower;
           this.damageEnemy(target, dmg, false);
           this.spawnParticles(target.x, target.y, '#c084fc', 4);
@@ -741,10 +810,25 @@ export class TowerEngine {
             for (const other of this.enemies) {
               if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splashRadius + other.radius) {
                 this.damageEnemy(other, p.damage, p.crit);
+                if (this.stats.mageSlowSec > 0 && p.kind === 'fireball') {
+                  other.slowTimer = Math.max(other.slowTimer, this.stats.mageSlowSec);
+                }
+              }
+            }
+            if (p.kind === 'fireball' && this.stats.mageSplitBolts > 0 && p.radius >= 6) {
+              for (let s = 0; s < this.stats.mageSplitBolts; s++) {
+                const sa = Math.random() * Math.PI * 2;
+                this.projectiles.push({
+                  kind: 'fireball', x: p.x, y: p.y, vx: Math.cos(sa) * 380, vy: Math.sin(sa) * 380,
+                  damage: p.damage * 0.45, crit: false, color: '#fbbf24', radius: 4, splashRadius: 24, pierce: 0, hitIds: new Set<number>([e.id]), life: 0.45,
+                });
               }
             }
           } else {
             this.damageEnemy(e, p.damage, p.crit);
+            if (this.stats.mageSlowSec > 0 && p.kind === 'fireball') {
+              e.slowTimer = Math.max(e.slowTimer, this.stats.mageSlowSec);
+            }
           }
 
           if (p.pierce <= 0) {
@@ -818,6 +902,16 @@ export class TowerEngine {
     this.shakeMag = e.kind === 'boss' ? 9 : 4.5;
     this.spawnParticles(0, 0, '#ff5c5c', 8);
 
+    if (this.stats.thornsPct > 0) {
+      const thornDmg = this.stats.atk * this.stats.thornsPct;
+      this.rings.push({ x: 0, y: 0, radius: 18, maxRadius: 95, color: '#ff8a65', life: 0.18, maxLife: 0.18 });
+      for (const other of this.enemies) {
+        if (other.id !== e.id && Math.hypot(other.x, other.y) <= 95 + other.radius) {
+          this.damageEnemy(other, thornDmg, false);
+        }
+      }
+    }
+
     if (this.hp <= 0) {
       this.hp = 0;
       this.running = false;
@@ -844,7 +938,7 @@ export class TowerEngine {
     }
 
     if (this.save.mainClass === 'warrior') {
-      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.0035);
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * this.stats.warriorKillHealPct);
     }
 
     if (this.save.mainClass === 'necro' && this.skeletons.length < this.stats.undeadCap && Math.random() < 0.4) {
@@ -855,7 +949,7 @@ export class TowerEngine {
 
   private rollDamage(mult: number, isBoss: boolean, forceCrit = false): { dmg: number; isCrit: boolean } {
     let dmg = this.stats.atk * mult;
-    if (isBoss && this.save.mainClass === 'archer') dmg *= 1.4;
+    if (isBoss) dmg *= this.stats.bossDmgMult;
     const isCrit = forceCrit || Math.random() < this.stats.crit;
     if (isCrit) dmg *= this.stats.critDmg;
     return { dmg, isCrit };
