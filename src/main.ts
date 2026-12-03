@@ -5,7 +5,7 @@ import { loadSave, persistSave } from './save';
 import { BASIC_ATTACKS, CLASS_ORDER, CLASSES, ESSENCES, getClassLevelFromXp } from './sim/classes';
 import { RARITY_COLORS, formatGearBonus, getSalvageCoins, rollGear } from './sim/gear';
 import { InRunUpgrades, computeTowerStats, getMixDef, getUpgradeCost } from './sim/stats';
-import { SKILL_TREES, TIER_REQUIREMENTS, getSpentPoints, isTierUnlocked } from './sim/tree';
+import { SKILL_TREES, TIER_REQUIREMENTS, MIX_TREES, getActiveTotalSpent, getSpentPoints, isTierUnlocked } from './sim/tree';
 import { BasicAttackId, ClassId, GearItem, WorkshopLevels } from './sim/types';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -202,7 +202,7 @@ function renderModal(): void {
 
   const mainLv = getClassLevelFromXp(save.classXp[save.mainClass] || 0);
   const treeState = save.trees[save.mainClass] || { ranks: {} };
-  const spentPts = getSpentPoints(treeState);
+  const spentPts = getActiveTotalSpent(save);
   const availPts = Math.max(0, mainLv - spentPts);
 
   const tabsHtml = `
@@ -376,18 +376,97 @@ function renderModal(): void {
       })
       .join('');
 
+    let mixBlock = '';
+    if (save.secondClass) {
+      const mixKey = `${save.mainClass}_${save.secondClass}`;
+      const mNodes = MIX_TREES[mixKey] || [];
+      const mRanks = save.mixTrees?.[mixKey] || {};
+      const mCards = mNodes
+        .map((mn) => {
+          const rank = mRanks[mn.id] || 0;
+          const unlocked = mn.tier === 1 || spentPts >= 3;
+          const canBuy = unlocked && rank < mn.maxRank && availPts > 0;
+          return `<button class="class-card ${rank > 0 ? 'active' : ''}" data-mnode="${mn.id}" ${canBuy ? '' : 'disabled'} style="opacity:${unlocked ? 1 : 0.45}; border-color:${rank > 0 ? 'var(--accent)' : 'var(--primary)'};">
+            <div class="name">${mn.name} <span style="color:var(--accent)">${rank}/${mn.maxRank}</span></div>
+            <div class="sub">${mn.desc}</div>
+          </button>`;
+        })
+        .join('');
+      mixBlock = `<div>
+        <div class="section-label">Mix Layer — ${mix?.name ?? ''} Unique Skills (Tier 3 requires 3+ pts spent)</div>
+        <div class="class-grid">${mCards}</div>
+      </div>`;
+    }
+
+    let thirdBlock = '';
+    if (save.thirdClass) {
+      const tNodes = SKILL_TREES[save.thirdClass].filter((n) => n.tier <= 2);
+      const tRanks = save.thirdTrees?.[save.thirdClass] || {};
+      const tCards = tNodes
+        .map((tn) => {
+          const rank = tRanks[tn.id] || 0;
+          const canBuy = rank < tn.maxRank && availPts > 0;
+          return `<button class="class-card ${rank > 0 ? 'active' : ''}" data-tnode="${tn.id}" ${canBuy ? '' : 'disabled'}>
+            <div class="name">${tn.name} <span style="color:var(--accent)">${rank}/${tn.maxRank}</span></div>
+            <div class="sub">${tn.desc}</div>
+          </button>`;
+        })
+        .join('');
+      thirdBlock = `<div>
+        <div class="section-label">Third-Class Layer — ${ess?.prefix ?? ''} (Tiers 1–2)</div>
+        <div class="class-grid">${tCards}</div>
+      </div>`;
+    }
+
     modal.innerHTML = `
       ${tabsHtml}
       ${endBanner}
       <div class="mix-preview">
         <div>
-          <div style="font-size:12px; color:var(--muted);">CLASS SKILL TREE (POINTS = CLASS LEVEL)</div>
-          <div style="font-size:17px; font-weight:800; color:${mainDef.color};">${mainDef.icon} ${mainDef.name} Lv.${mainLv} · Available: ${availPts} pts</div>
+          <div style="font-size:12px; color:var(--muted);">CLASS SKILL TREE (POINTS = MAIN CLASS LEVEL)</div>
+          <div style="font-size:17px; font-weight:800; color:${mainDef.color};">${mainDef.icon} ${preview.titleName} Lv.${mainLv} · Available: ${availPts} pts</div>
         </div>
         <button class="btn" id="btnRespecTree">Free Respec (${spentPts} pts)</button>
       </div>
+      ${mixBlock}
+      ${thirdBlock}
       ${tierBlocks}
     `;
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-mnode]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!save.secondClass) return;
+        const mixKey = `${save.mainClass}_${save.secondClass}`;
+        const mn = (MIX_TREES[mixKey] || []).find((x) => x.id === b.dataset.mnode);
+        if (!mn) return;
+        const mRanks = save.mixTrees[mixKey] || {};
+        const cur = mRanks[mn.id] || 0;
+        if (cur >= mn.maxRank || availPts <= 0) return;
+        mRanks[mn.id] = cur + 1;
+        save.mixTrees[mixKey] = mRanks;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-tnode]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!save.thirdClass) return;
+        const tn = SKILL_TREES[save.thirdClass].find((x) => x.id === b.dataset.tnode);
+        if (!tn) return;
+        const tRanks = save.thirdTrees[save.thirdClass] || {};
+        const cur = tRanks[tn.id] || 0;
+        if (cur >= tn.maxRank || availPts <= 0) return;
+        tRanks[tn.id] = cur + 1;
+        save.thirdTrees[save.thirdClass] = tRanks;
+        persistSave(save);
+        engine.setSave(save);
+        sfx.playClick();
+        renderModal();
+      })
+    );
 
     modal.querySelectorAll<HTMLButtonElement>('[data-node]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -407,6 +486,8 @@ function renderModal(): void {
 
     document.getElementById('btnRespecTree')?.addEventListener('click', () => {
       save.trees[save.mainClass] = { ranks: {} };
+      if (save.secondClass) save.mixTrees[`${save.mainClass}_${save.secondClass}`] = {};
+      if (save.thirdClass) save.thirdTrees[save.thirdClass] = {};
       persistSave(save);
       engine.setSave(save);
       sfx.playClick();

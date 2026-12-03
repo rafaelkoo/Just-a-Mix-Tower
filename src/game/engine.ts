@@ -144,6 +144,7 @@ export class TowerEngine {
   private castCount = 0;
   private sigTimer = 0;
   private t5Timer = 0;
+  private secretTimer = 0;
   private shakeTimer = 0;
   private shakeMag = 0;
 
@@ -212,6 +213,7 @@ export class TowerEngine {
     this.castCount = 0;
     this.sigTimer = 2.0;
     this.t5Timer = 4.0;
+    this.secretTimer = 3.0;
 
     this.enemies = [];
     this.projectiles = [];
@@ -287,6 +289,7 @@ export class TowerEngine {
         this.updateTowerAttack(dt);
         this.updateSignature(dt);
         this.updateTreeT5Procs(dt);
+        this.updateSecretArtTimer(dt);
         this.updateSkeletons(dt);
         this.updateProjectiles(dt);
         this.updateEnemies(dt);
@@ -370,6 +373,7 @@ export class TowerEngine {
 
     this.attackTimer = 1 / this.stats.atkSpeed;
     this.castCount++;
+    this.triggerSecretArtOnAttack(target);
     const mainDef = CLASSES[this.save.mainClass];
     const basic = this.stats.basicAttack;
     sfx.playShoot(mainDef.attack);
@@ -652,6 +656,101 @@ export class TowerEngine {
           this.damageEnemy(t, dmg, isCrit);
         }
       }
+    }
+  }
+
+  private triggerSecretArtOnAttack(target: Enemy): void {
+    const art = this.stats.secretArt;
+    if (!art || art.rank <= 0) return;
+    const scale = 0.6 + art.rank * 0.4; // rank 1/2/3 -> 1.0 / 1.4 / 1.8
+
+    if (art.id === 'elemental_slash' && this.castCount % 3 === 0) {
+      this.slashes.push({ angle: Math.atan2(target.y, target.x), spread: Math.PI, radius: this.stats.rangePx, color: '#38bdf8', life: 0.2, maxLife: 0.2 });
+      for (const e of this.enemies.slice(0, 4)) this.damageEnemy(e, this.stats.atk * 1.5 * scale, false);
+    } else if (art.id === 'twin_whirl' && this.castCount % 4 === 0) {
+      this.rings.push({ x: 0, y: 0, radius: 18, maxRadius: this.stats.rangePx, color: '#ff5c5c', life: 0.22, maxLife: 0.22 });
+      for (const e of this.enemies) if (Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius) this.damageEnemy(e, this.stats.atk * 1.2 * scale, false);
+    } else if (art.id === 'deadly_pursuit' && this.castCount % 4 === 0) {
+      this.damageEnemy(target, this.stats.atk * 1.6 * scale * this.stats.critDmg, true);
+    } else if (art.id === 'arcane_resonance' && this.castCount % 4 === 0) {
+      this.rings.push({ x: target.x, y: target.y, radius: 8, maxRadius: 75, color: '#38bdf8', life: 0.2, maxLife: 0.2 });
+      for (const e of this.enemies.slice(0, 3)) this.damageEnemy(e, this.stats.atk * 1.6 * scale, false);
+    } else if (art.id === 'bone_volley' && this.castCount % 4 === 0) {
+      const a0 = Math.atan2(target.y, target.x);
+      for (let i = -2; i <= 2; i++) {
+        const a = a0 + i * 0.16;
+        this.projectiles.push({
+          kind: 'arrow', x: 0, y: 0, vx: Math.cos(a) * 650, vy: Math.sin(a) * 650,
+          damage: this.stats.atk * 0.9 * scale, crit: false, color: '#c084fc', radius: 4, splashRadius: 0, pierce: 1, hitIds: new Set<number>(), life: 1.0,
+        });
+      }
+    } else if ((art.id === 'sky_lance' || art.id === 'death_mark' || art.id === 'hawk_strike') && this.castCount % 5 === 0) {
+      if (art.id === 'sky_lance') {
+        const a = Math.atan2(target.y, target.x);
+        this.beams.push({ points: [{ x: 0, y: 0 }, { x: Math.cos(a) * 340, y: Math.sin(a) * 340 }], color: '#4de88a', width: 6, life: 0.18, maxLife: 0.18 });
+        this.damageEnemy(target, this.stats.atk * 2.5 * scale, true);
+      } else if (art.id === 'death_mark') {
+        this.rings.push({ x: target.x, y: target.y, radius: 8, maxRadius: 80, color: '#c084fc', life: 0.22, maxLife: 0.22 });
+        for (const e of this.enemies.slice(0, 4)) {
+          this.damageEnemy(e, this.stats.atk * 1.8 * scale, false);
+          this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.005);
+        }
+      } else {
+        for (const e of this.enemies.slice(0, 3)) this.damageEnemy(e, this.stats.atk * 1.3 * scale, false);
+      }
+    }
+  }
+
+  private updateSecretArtTimer(dt: number): void {
+    const art = this.stats.secretArt;
+    if (!art || art.rank <= 0 || this.enemies.length === 0) return;
+    const intervals: Record<string, number> = {
+      judgement: 5, elemental_circle: 6, starfall: 5, grave_frost: 6,
+      bone_rush: 8, soul_pyre: 6, tide_of_dead: 9,
+    };
+    const interval = intervals[art.id];
+    if (!interval) return;
+
+    this.secretTimer -= dt;
+    if (this.secretTimer > 0) return;
+    this.secretTimer = interval;
+
+    const scale = 0.6 + art.rank * 0.4;
+    this.spawnFloatingText(0, -68, art.name, '#ffd166');
+
+    if (art.id === 'judgement') {
+      const strong = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
+      if (strong) {
+        this.rings.push({ x: strong.x, y: strong.y, radius: 8, maxRadius: 65, color: '#ffd166', life: 0.25, maxLife: 0.25 });
+        this.damageEnemy(strong, this.stats.atk * 3.0 * scale, true);
+        this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.03);
+      }
+    } else if (art.id === 'elemental_circle') {
+      this.rings.push({ x: 0, y: 0, radius: 20, maxRadius: this.stats.rangePx, color: '#38bdf8', life: 0.3, maxLife: 0.3 });
+      for (const e of this.enemies.slice(0, 6)) this.damageEnemy(e, this.stats.atk * 1.4 * scale, false);
+    } else if (art.id === 'starfall') {
+      for (const e of this.enemies.slice(0, 3)) {
+        this.rings.push({ x: e.x, y: e.y, radius: 6, maxRadius: 50, color: '#ffd166', life: 0.2, maxLife: 0.2 });
+        this.damageEnemy(e, this.stats.atk * 1.8 * scale, false);
+      }
+    } else if (art.id === 'grave_frost') {
+      this.rings.push({ x: 0, y: 0, radius: 20, maxRadius: this.stats.rangePx, color: '#38bdf8', life: 0.28, maxLife: 0.28 });
+      for (const e of this.enemies.slice(0, 6)) {
+        this.damageEnemy(e, this.stats.atk * 2.2 * scale, false);
+        e.slowTimer = Math.max(e.slowTimer, 2.5);
+      }
+    } else if (art.id === 'bone_rush') {
+      this.rings.push({ x: 0, y: 0, radius: 18, maxRadius: 120, color: '#c084fc', life: 0.24, maxLife: 0.24 });
+      for (const e of this.enemies.slice(0, 4)) this.damageEnemy(e, this.stats.atk * 1.5 * scale, false);
+      this.spawnSkeleton(Math.random() * Math.PI * 2);
+      this.spawnSkeleton(Math.random() * Math.PI * 2);
+    } else if (art.id === 'soul_pyre') {
+      for (const e of [...this.enemies].sort((a, b) => b.hp - a.hp).slice(0, 4)) {
+        this.rings.push({ x: e.x, y: e.y, radius: 6, maxRadius: 55, color: '#c084fc', life: 0.24, maxLife: 0.24 });
+        this.damageEnemy(e, this.stats.atk * 2.0 * scale, false);
+      }
+    } else if (art.id === 'tide_of_dead') {
+      for (const e of this.enemies.slice(0, 3)) this.spawnSkeleton(0, e.x, e.y);
     }
   }
 
@@ -944,6 +1043,18 @@ export class TowerEngine {
     if (this.save.mainClass === 'necro' && this.skeletons.length < this.stats.undeadCap && Math.random() < 0.4) {
       // Rise right where the enemy died!
       this.spawnSkeleton(Math.atan2(e.y, e.x), e.x, e.y);
+    }
+
+    if (this.stats.secretArt?.id === 'ghost_arrow' && this.enemies.length > 0) {
+      const next = this.enemies.find((cand) => cand.id !== e.id && cand.hp > 0);
+      if (next) {
+        const a = Math.atan2(next.y - e.y, next.x - e.x);
+        const scale = 0.6 + this.stats.secretArt.rank * 0.4;
+        this.projectiles.push({
+          kind: 'arrow', x: e.x, y: e.y, vx: Math.cos(a) * 650, vy: Math.sin(a) * 650,
+          damage: this.stats.atk * 1.5 * scale, crit: false, color: '#c084fc', radius: 5, splashRadius: 0, pierce: 0, hitIds: new Set<number>([e.id]), life: 0.8,
+        });
+      }
     }
   }
 

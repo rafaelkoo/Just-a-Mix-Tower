@@ -1,5 +1,5 @@
 import { BASIC_ATTACKS, CLASSES, ESSENCES, MIXES, TRIPLE_SAME_NAMES, getClassLevelFromXp } from './classes';
-import { SKILL_TREES } from './tree';
+import { MIX_TREES, SKILL_TREES } from './tree';
 import { ClassId, ComputedTowerStats, SaveData, StatBonus, StatKey, StatMod, WorkshopLevels } from './types';
 
 export interface InRunUpgrades {
@@ -114,6 +114,38 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
   }
 
   const rGet = (id: string) => treeRanks[id] || 0;
+  let secretArt: ComputedTowerStats['secretArt'] = null;
+
+  // Apply active Mix Layer nodes (if Second Class is equipped)
+  if (save.secondClass) {
+    const mixKey = `${save.mainClass}_${save.secondClass}`;
+    const mixNodes = MIX_TREES[mixKey] || [];
+    const mixRanks = save.mixTrees?.[mixKey] || {};
+    for (const mn of mixNodes) {
+      const rank = mixRanks[mn.id] || 0;
+      if (rank <= 0) continue;
+      if (mn.perRank) {
+        for (let r = 0; r < rank; r++) applyBonus(accs, mn.perRank);
+      }
+      if (mn.secretArtId) {
+        secretArt = { id: mn.secretArtId, name: mn.name, rank };
+        if (mn.dmgPctPerRank) {
+          applyMod(accs.atk, { pct: mn.dmgPctPerRank * rank });
+        }
+      }
+    }
+  }
+
+  // Apply Third-Class Layer (Tiers 1-2 of third class's tree)
+  if (save.thirdClass) {
+    const tNodes = SKILL_TREES[save.thirdClass].filter((n) => n.tier <= 2);
+    const tRanks = save.thirdTrees?.[save.thirdClass] || {};
+    for (const tn of tNodes) {
+      const rank = tRanks[tn.id] || 0;
+      if (rank <= 0 || !tn.perRank) continue;
+      for (let r = 0; r < rank; r++) applyBonus(accs, tn.perRank);
+    }
+  }
   const warriorArcDeg = Math.min(360, 150 + rGet('w_wide_cleave') * 30);
   const warriorWaves = rGet('w_sword_wave');
   const warriorKillHealPct = 0.0035 + rGet('w_bloodlust') * 0.0025;
@@ -237,6 +269,7 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
     necroLordOfDeath,
     thornsPct,
     bossDmgMult,
+    secretArt,
   };
 }
 

@@ -1,4 +1,4 @@
-import { ClassId, TreeNodeDef, TreeState } from './types';
+import { ClassId, MixTreeNodeDef, SaveData, TreeNodeDef, TreeState } from './types';
 
 export const TIER_REQUIREMENTS: Record<1 | 2 | 3 | 4 | 5, number> = {
   1: 0,
@@ -51,9 +51,70 @@ export const SKILL_TREES: Record<ClassId, TreeNodeDef[]> = {
   ],
 };
 
+function mixPair(
+  mixKey: string,
+  statName: string,
+  statDesc: string,
+  perRank: MixTreeNodeDef['perRank'],
+  artId: string,
+  artName: string,
+  artDesc: string,
+  dmgPct: number
+): MixTreeNodeDef[] {
+  return [
+    { id: `${mixKey}_stat`, mixKey, tier: 1, name: statName, desc: statDesc, maxRank: 3, perRank },
+    {
+      id: `${mixKey}_art`,
+      mixKey,
+      tier: 3,
+      name: `奧義 ${artName}`,
+      desc: `${artDesc} · All Dmg +${dmgPct}%/rank`,
+      maxRank: 3,
+      secretArtId: artId,
+      dmgPctPerRank: dmgPct / 100,
+    },
+  ];
+}
+
+export const MIX_TREES: Record<string, MixTreeNodeDef[]> = {
+  warrior_warrior: mixPair('warrior_warrior', 'Twin Edge', 'Atk Spd +8%, ATK +6% per rank', { atkSpeed: { pct: 0.08 }, atk: { pct: 0.06 } }, 'twin_whirl', 'Twin Whirl', 'Every 4th attack → full 360° spin (120%/160%/200%)', 15),
+  warrior_archer: mixPair('warrior_archer', 'Lance Reach', 'Range +15, ATK +8% per rank', { range: { flat: 15 }, atk: { pct: 0.08 } }, 'sky_lance', 'Sky Lance', 'Every 5th attack → piercing lance 250%', 10),
+  warrior_mage: mixPair('warrior_mage', 'Holy Aegis', 'Max HP +10%, DEF +10% per rank', { maxHp: { pct: 0.1 }, def: { pct: 0.1 } }, 'judgement', 'Judgement', 'Every 5s → light pillar on strongest 300% + heal 3%', 20),
+  warrior_necro: mixPair('warrior_necro', 'Unholy Might', 'Max HP +8%, ATK +8% per rank', { maxHp: { pct: 0.08 }, atk: { pct: 0.08 } }, 'death_mark', 'Death Mark', 'Every 5th attack → shadow burst 180% + heal 0.5%/hit', 25),
+
+  archer_warrior: mixPair('archer_warrior', 'Predator Focus', 'Crit +4%, ATK +8% per rank', { crit: { flat: 0.04 }, atk: { pct: 0.08 } }, 'deadly_pursuit', 'Deadly Pursuit', 'Every 4th attack → heavy bolt at strongest (always crits 160%)', 5),
+  archer_archer: mixPair('archer_archer', 'True Aim', 'Crit +5%, Crit Dmg +15% per rank', { crit: { flat: 0.05 }, critDmg: { flat: 0.15 } }, 'hawk_strike', 'Hawk Strike', 'Every 5th attack → hits 3 nearby enemies 130%', 20),
+  archer_mage: mixPair('archer_mage', 'Runed Quiver', 'Range +8%, ATK +8% per rank', { range: { pct: 0.08 }, atk: { pct: 0.08 } }, 'elemental_circle', 'Elemental Circle', 'Every 6s → 3 elemental bursts around tower 140% each', 15),
+  archer_necro: mixPair('archer_necro', 'Phantom Bow', 'Crit +3%, Summon +1 per rank', { crit: { flat: 0.03 }, summon: { flat: 1 } }, 'ghost_arrow', 'Ghost Arrow', 'On kill → fires homing ghost arrow 150%', 15),
+
+  mage_warrior: mixPair('mage_warrior', 'Battle Casting', 'ATK +8%, Crit Dmg +15% per rank', { atk: { pct: 0.08 }, critDmg: { flat: 0.15 } }, 'elemental_slash', 'Elemental Slash', 'Every 3rd attack → elemental slash 150%', 35),
+  mage_archer: mixPair('mage_archer', 'Starlight Sight', 'Range +8%, Atk Spd +8% per rank', { range: { pct: 0.08 }, atkSpeed: { pct: 0.08 } }, 'starfall', 'Starfall', 'Every 5s → 3 shooting stars 180%', 25),
+  mage_mage: mixPair('mage_mage', 'Overcharge', 'ATK +10%, Area +10% per rank', { atk: { pct: 0.1 }, area: { pct: 0.1 } }, 'arcane_resonance', 'Arcane Resonance', 'Every 4th attack → nova 160% + chain 3 foes', 10),
+  mage_necro: mixPair('mage_necro', 'Blighted Mana', 'ATK +8%, Area +8% per rank', { atk: { pct: 0.08 }, area: { pct: 0.08 } }, 'grave_frost', 'Grave Frost', 'Every 6s → frost nova 220% + slow', 30),
+
+  necro_warrior: mixPair('necro_warrior', 'Bone Vanguard', 'Max HP +10%, Summon +1 per rank', { maxHp: { pct: 0.1 }, summon: { flat: 1 } }, 'bone_rush', 'Bone Rush', 'Every 8s → shockwave 150% + raises 2 skeletons', 3),
+  necro_archer: mixPair('necro_archer', 'Bone Fletching', 'Crit +4%, Range +8% per rank', { crit: { flat: 0.04 }, range: { pct: 0.08 } }, 'bone_volley', 'Bone Volley', 'Every 4th attack → 5 bone arrows 90%', 20),
+  necro_mage: mixPair('necro_mage', 'Soul Alchemy', 'ATK +10%, Area +10% per rank', { atk: { pct: 0.1 }, area: { pct: 0.1 } }, 'soul_pyre', 'Soul Pyre', 'Every 6s → soul-fire pillars on 4 strongest 200%', 10),
+  necro_necro: mixPair('necro_necro', 'Ossuary Lord', 'Summon +2, Atk Spd +6% per rank', { summon: { flat: 2 }, atkSpeed: { pct: 0.06 } }, 'tide_of_dead', 'Tide of the Dead', 'Every 9s → raises 3 skeletons right next to enemies', 3),
+};
+
 export function getSpentPoints(tree: TreeState | undefined): number {
   if (!tree) return 0;
   return Object.values(tree.ranks).reduce((sum, v) => sum + (v || 0), 0);
+}
+
+export function getActiveTotalSpent(save: SaveData): number {
+  let total = getSpentPoints(save.trees?.[save.mainClass]);
+  if (save.secondClass) {
+    const mixKey = `${save.mainClass}_${save.secondClass}`;
+    const mRanks = save.mixTrees?.[mixKey] || {};
+    total += Object.values(mRanks).reduce((s, v) => s + (v || 0), 0);
+  }
+  if (save.thirdClass) {
+    const tRanks = save.thirdTrees?.[save.thirdClass] || {};
+    total += Object.values(tRanks).reduce((s, v) => s + (v || 0), 0);
+  }
+  return total;
 }
 
 export function isTierUnlocked(tree: TreeState | undefined, tier: 1 | 2 | 3 | 4 | 5): boolean {

@@ -29,6 +29,8 @@ export function createDefaultSave(): SaveData {
       mage: { ranks: {} },
       necro: { ranks: {} },
     },
+    mixTrees: {},
+    thirdTrees: {},
     workshop: {
       atk: 0,
       atkSpeed: 0,
@@ -64,6 +66,8 @@ export function loadSave(): SaveData {
         mage: { ranks: { ...(parsed.trees?.mage?.ranks || {}) } },
         necro: { ranks: { ...(parsed.trees?.necro?.ranks || {}) } },
       },
+      mixTrees: { ...(parsed.mixTrees || {}) },
+      thirdTrees: { ...(parsed.thirdTrees || {}) },
       workshop: { ...def.workshop, ...(parsed.workshop || {}) },
       equipped: { ...def.equipped, ...(parsed.equipped || {}) },
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],

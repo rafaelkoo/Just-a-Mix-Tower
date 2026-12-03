@@ -59,6 +59,18 @@ export interface TreeNodeDef {
   mechKey?: string;
 }
 
+export interface MixTreeNodeDef {
+  id: string;
+  mixKey: string;
+  tier: 1 | 3;
+  name: string;
+  desc: string;
+  maxRank: number;
+  perRank?: StatBonus;
+  secretArtId?: string;
+  dmgPctPerRank?: number;
+}
+
 export interface TreeState {
   ranks: Record<string, number>;
 }
@@ -152,6 +164,7 @@ export interface ComputedTowerStats {
   necroLordOfDeath: boolean;
   thornsPct: number;
   bossDmgMult: number;
+  secretArt: { id: string; name: string; rank: number } | null;
 }
 
 export interface WorkshopLevels {
@@ -174,6 +187,8 @@ export interface SaveData {
   classXp: Record<ClassId, number>;
   mixXp: Record<string, number>;
   trees: Record<ClassId, TreeState>;
+  mixTrees: Record<string, Record<string, number>>;
+  thirdTrees: Record<string, Record<string, number>>;
   workshop: WorkshopLevels;
   equipped: {
     weapon: string | null;
