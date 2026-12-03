@@ -84,7 +84,7 @@ const engine = new TowerEngine(canvas, save, (snap) => {
 
 window.addEventListener('resize', () => engine.resize());
 
-const SPEEDS = [1, 2, 3];
+const SPEEDS = [1, 2, 3, 5, 10, 20];
 let speedIdx = 0;
 btnSpeed.addEventListener('click', () => {
   speedIdx = (speedIdx + 1) % SPEEDS.length;

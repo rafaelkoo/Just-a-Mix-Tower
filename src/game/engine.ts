@@ -235,20 +235,26 @@ export class TowerEngine {
   }
 
   public tick(rawDt: number): void {
-    const dt = Math.min(0.05, rawDt) * (this.running ? this.speedMult : 1);
+    const clampedRaw = Math.min(0.05, rawDt);
+    let remaining = clampedRaw * (this.running ? this.speedMult : 1);
 
-    if (this.shakeTimer > 0) this.shakeTimer -= rawDt;
+    if (this.shakeTimer > 0) this.shakeTimer -= clampedRaw;
 
     if (this.running && !this.ended) {
-      this.updateSpawner(dt);
-      this.updateTowerAttack(dt);
-      this.updateSignature(dt);
-      this.updateSkeletons(dt);
-      this.updateProjectiles(dt);
-      this.updateEnemies(dt);
+      const maxStep = 0.04;
+      while (remaining > 0 && this.running && !this.ended) {
+        const dt = Math.min(maxStep, remaining);
+        remaining -= dt;
+        this.updateSpawner(dt);
+        this.updateTowerAttack(dt);
+        this.updateSignature(dt);
+        this.updateSkeletons(dt);
+        this.updateProjectiles(dt);
+        this.updateEnemies(dt);
+      }
     }
 
-    this.updateVisualEffects(rawDt);
+    this.updateVisualEffects(clampedRaw);
     this.render();
   }
 
