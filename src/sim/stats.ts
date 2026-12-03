@@ -92,21 +92,27 @@ export function computeTowerStats(save: SaveData, inRun: InRunUpgrades): Compute
   let undeadPower = 1.0;
 
   if (!save.secondClass) {
-    const masteryPct = Math.min(50, mainLvl) * 0.015;
-    applyMod(accs.maxHp, { pct: masteryPct });
-    applyMod(accs.atk, { pct: masteryPct });
+    // Early game (Lv 1-9): modest +1.5%/lv; Late game (Lv 10+): scales up to match 3rd-class Essence!
+    const earlyPct = Math.min(9, mainLvl) * 0.015;
+    const latePct = Math.max(0, Math.min(50, mainLvl) - 9) * 0.04;
+    applyMod(accs.maxHp, { pct: earlyPct + latePct });
+    applyMod(accs.atk, { pct: earlyPct + latePct });
 
-    if (mainLvl >= 5) {
-      if (save.mainClass === 'warrior') applyMod(accs.def, { pct: 0.3 });
+    if (mainLvl >= 10) {
+      if (save.mainClass === 'warrior') applyMod(accs.def, { pct: 0.35 });
       if (save.mainClass === 'archer') {
-        applyMod(accs.range, { pct: 0.3 });
+        applyMod(accs.range, { pct: 0.25 });
         applyMod(accs.critDmg, { flat: 0.3 });
       }
-      if (save.mainClass === 'mage') applyMod(accs.area, { pct: 0.25 });
+      if (save.mainClass === 'mage') applyMod(accs.area, { pct: 0.3 });
       if (save.mainClass === 'necro') applyMod(accs.summon, { flat: 3 });
     }
-    if (mainLvl >= 25 && save.mainClass === 'necro') {
-      undeadPower *= 1.15;
+    if (mainLvl >= 25) {
+      applyMod(accs.atkSpeed, { mult: 1.18 });
+      if (save.mainClass === 'necro') undeadPower *= 1.35;
+    }
+    if (mainLvl >= 40) {
+      applyMod(accs.atk, { mult: 1.25 });
     }
     titleName = `Pure ${mainDef.name}`;
   } else {

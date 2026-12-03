@@ -389,15 +389,20 @@ export class TowerEngine {
           }
         }
       } else if (basic === 'bash') {
-        this.rings.push({ x: 0, y: 0, radius: 22, maxRadius: this.stats.rangePx, color: '#fbbf24', life: 0.24, maxLife: 0.24 });
-        const inRange = this.enemies.filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius);
+        const spread = Math.PI; // 180 deg front arc
+        this.slashes.push({ angle: aimAngle, spread, radius: this.stats.rangePx, color: '#fbbf24', life: 0.22, maxLife: 0.22 });
+        const inRange = this.enemies.filter((e) => {
+          if (Math.hypot(e.x, e.y) > this.stats.rangePx + e.radius) return false;
+          const diff = Math.abs(Math.atan2(Math.sin(Math.atan2(e.y, e.x) - aimAngle), Math.cos(Math.atan2(e.y, e.x) - aimAngle)));
+          return diff <= spread * 0.52;
+        });
         for (const e of inRange) {
           const { dmg, isCrit } = this.rollDamage(0.85, e.kind === 'boss');
           this.damageEnemy(e, dmg, isCrit);
-          e.stunTimer = Math.max(e.stunTimer, 0.7);
+          e.stunTimer = Math.max(e.stunTimer, e.kind === 'boss' ? 0.12 : 0.25);
           const dist = Math.max(1, Math.hypot(e.x, e.y));
-          e.x += (e.x / dist) * 10;
-          e.y += (e.y / dist) * 10;
+          e.x += (e.x / dist) * 8;
+          e.y += (e.y / dist) * 8;
         }
       } else {
         // Slash / Flurry: directional 150° crescent arc!
@@ -424,11 +429,11 @@ export class TowerEngine {
 
     // 2. ARCHER ATTACKS (Streaking arrows, power rail, 3-arrow split fan)
     if (mainDef.attack === 'arrow') {
-      const pierce = basic === 'power_shot' ? 4 : 2;
+      const pierce = basic === 'power_shot' ? 2 : 1;
       const angles = basic === 'split_arrow' ? [aimAngle - 0.24, aimAngle, aimAngle + 0.24] : [aimAngle];
       for (let i = 0; i < angles.length; i++) {
         const a = angles[i];
-        const mult = basic === 'split_arrow' && i !== 1 ? 0.55 : 1.0;
+        const mult = basic === 'split_arrow' && i !== 1 ? 0.5 : 1.0;
         const { dmg, isCrit } = this.rollDamage(mult, target.kind === 'boss');
         const speed = basic === 'power_shot' ? 880 : 700;
         this.projectiles.push({
@@ -505,7 +510,7 @@ export class TowerEngine {
       }
 
       let color = mainDef.color;
-      let splash = 68 * this.stats.areaMult;
+      let splash = 80 * this.stats.areaMult;
       if (this.castCount % 2 === 0) {
         color = '#fbbf24';
         splash *= 1.35;
