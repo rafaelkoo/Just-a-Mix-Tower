@@ -9,7 +9,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     icon: '⚔️',
     color: '#ff5c5c',
     attack: 'arc',
-    passiveSummary: '360° Sword Wave + Knockback · Heals 0.8% HP/kill',
+    passiveSummary: '360° Sword Wave + Knockback · Heals 0.35% HP/kill',
     base: { hp: 175, atk: 15, def: 20, attackInterval: 0.65, range: 145, crit: 0.08, critDmg: 1.6 },
     hitCap: 0.2,
     bossGuard: 0.4,
@@ -45,11 +45,11 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     icon: '💀',
     color: '#c084fc',
     attack: 'shadow',
-    passiveSummary: '30% kills rise as Undead Orbiters (max 3+)',
+    passiveSummary: '35% kills rise as Undead Orbiters (max 3+)',
     base: { hp: 155, atk: 20, def: 14, attackInterval: 0.62, range: 255, crit: 0.06, critDmg: 1.6 },
     hitCap: 0.2,
-    bossGuard: 0.15,
-    dmgMult: 1.0,
+    bossGuard: 0.25,
+    dmgMult: 1.15,
   },
 };
 

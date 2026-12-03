@@ -327,7 +327,7 @@ export class TowerEngine {
     sfx.playShoot(mainDef.attack);
 
     if (mainDef.attack === 'arc') {
-      // Warrior: 360° sword wave hitting all enemies in range + knockback
+      // Warrior: 360° sword wave hitting all enemies in range (primary 100%, cleave 55%) + light knockback
       this.rings.push({
         radius: 24,
         maxRadius: this.stats.rangePx,
@@ -336,13 +336,17 @@ export class TowerEngine {
         maxLife: 0.22,
       });
 
-      const inRange = this.enemies.filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius);
-      for (const e of inRange) {
-        const { dmg, isCrit } = this.rollDamage(1.0, e.kind === 'boss');
+      const inRange = this.enemies
+        .filter((e) => Math.hypot(e.x, e.y) <= this.stats.rangePx + e.radius)
+        .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+      for (let i = 0; i < inRange.length; i++) {
+        const e = inRange[i];
+        const cleaveMult = i === 0 ? 1.0 : 0.55;
+        const { dmg, isCrit } = this.rollDamage(cleaveMult, e.kind === 'boss');
         this.damageEnemy(e, dmg, isCrit);
         const dist = Math.max(1, Math.hypot(e.x, e.y));
-        e.x += (e.x / dist) * 18;
-        e.y += (e.y / dist) * 18;
+        e.x += (e.x / dist) * 5;
+        e.y += (e.y / dist) * 5;
       }
     } else {
       const dx = target.x;
@@ -352,7 +356,7 @@ export class TowerEngine {
       const { dmg, isCrit } = this.rollDamage(1.0, target.kind === 'boss');
 
       let color = mainDef.color;
-      let splash = mainDef.attack === 'fireball' ? 54 * this.stats.areaMult : 0;
+      let splash = mainDef.attack === 'fireball' ? 68 * this.stats.areaMult : 0;
 
       // Mage Elemental Sync every 2nd cast
       if (this.save.mainClass === 'mage' && this.castCount % 2 === 0) {
@@ -633,7 +637,7 @@ export class TowerEngine {
     this.spawnFloatingText(e.x, e.y - 10, `+$${cashGain}`, '#ffd166');
 
     if (this.save.mainClass === 'warrior') {
-      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.008);
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.0035);
     }
 
     if (this.save.mainClass === 'necro' && this.skeletons.length < this.stats.undeadCap && Math.random() < 0.35) {
